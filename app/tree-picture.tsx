@@ -312,7 +312,6 @@ export function TreePicture({
               {(() => {
                 const lines = nameLines(person.name + (person.deceased ? " †" : ""));
                 const meta = [kin, ageShort(person)].filter(Boolean).join(" · ");
-                const mark = SEX_MARK[person.sex ?? ""] ?? SEX_MARK.none;
                 // The block of lines, centred in the card: 17px a name line, 19 the meta line.
                 const top = at.y + (NODE_HEIGHT - lines.length * 17 - 19) / 2;
                 return (
@@ -324,10 +323,12 @@ export function TreePicture({
                         </tspan>
                       ))}
                     </text>
-                    <text x={at.x + 54} y={top + lines.length * 17 + 11} dominantBaseline="central" className="fill-gray-500 text-[12px]">
-                      {meta ? `${meta} · ` : ""}
-                      <tspan className={`text-[15px] font-semibold ${mark.colour}`}>{mark.glyph}</tspan>
-                    </text>
+                    {meta ? (
+                      <text x={at.x + 54} y={top + lines.length * 17 + 11} dominantBaseline="central" className="fill-gray-500 text-[12px]">
+                        {meta}
+                      </text>
+                    ) : null}
+                    <SexMark cx={at.x + NODE_WIDTH - 16} cy={top + lines.length * 17 + 11} sex={person.sex} />
                   </>
                 );
               })()}
@@ -501,12 +502,31 @@ function Tag({ x, y, tag, more }: { x: number; y: number; tag: MapTag; more: num
   );
 }
 
-/** ♀ / ♂ after the age, in colour; a grey dash when sex is not recorded (D33). */
-const SEX_MARK: Record<string, { glyph: string; colour: string }> = {
-  female: { glyph: "♀", colour: "fill-pink-400" },
-  male: { glyph: "♂", colour: "fill-sky-400" },
-  none: { glyph: "–", colour: "fill-gray-500" },
-};
+/**
+ * ♀ / ♂ drawn as strokes rather than typed: the font has no such glyph, and
+ * the fallback one is hairline-thin. Pink female, sky male, a grey dash when
+ * sex is not recorded (D33). The card's label says it in words.
+ */
+function SexMark({ cx, cy, sex }: { cx: number; cy: number; sex: TreePerson["sex"] }) {
+  const colour = sex === "female" ? "stroke-pink-400" : sex === "male" ? "stroke-sky-400" : "stroke-gray-500";
+  return (
+    <g aria-hidden className={colour} fill="none" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+      {sex === "female" ? (
+        <>
+          <circle cx={cx} cy={cy - 2.5} r={4} />
+          <path d={`M ${cx} ${cy + 1.5} V ${cy + 7} M ${cx - 2.5} ${cy + 4.5} H ${cx + 2.5}`} />
+        </>
+      ) : sex === "male" ? (
+        <>
+          <circle cx={cx - 2} cy={cy + 2} r={4} />
+          <path d={`M ${cx + 0.8} ${cy - 0.8} L ${cx + 5} ${cy - 5} M ${cx + 1.5} ${cy - 5} H ${cx + 5} V ${cy - 1.5}`} />
+        </>
+      ) : (
+        <path d={`M ${cx - 3} ${cy} H ${cx + 3}`} />
+      )}
+    </g>
+  );
+}
 
 /**
  * The whole name, wrapped at word breaks onto at most two lines of about 16
