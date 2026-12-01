@@ -12,8 +12,10 @@ export type ParentType = "biological" | "adoptive" | "step" | "guardian";
 
 /** How the new person attaches to somebody already in the tree. */
 export type Link =
-  | { relation: "child_of"; anchorOwnerId: string; parentType: ParentType }
-  | { relation: "parent_of"; anchorOwnerId: string; parentType: ParentType }
+  /** `otherParentOwnerId`: the child's other parent, given the same kind, so the child hangs from the couple. */
+  | { relation: "child_of"; anchorOwnerId: string; parentType: ParentType; otherParentOwnerId?: string | null }
+  /** `spouseOfOwnerId`: the anchor's other parent, when the new parent is married to them. */
+  | { relation: "parent_of"; anchorOwnerId: string; parentType: ParentType; spouseOfOwnerId?: string | null }
   | { relation: "spouse_of"; anchorOwnerId: string }
   | { relation: "sibling_of"; anchorOwnerId: string };
 
@@ -29,6 +31,45 @@ export const RELATIONS = [
   { value: "spouse_of", label: "spouse of" },
   { value: "sibling_of", label: "brother or sister of" },
 ] as const;
+
+/** The three links that can be drawn between two people already in the tree. */
+export const CONNECTIONS = [
+  { value: "child_of", label: "child of" },
+  { value: "parent_of", label: "parent of" },
+  { value: "spouse_of", label: "spouse of" },
+] as const;
+
+export type Connection =
+  | { ownerId: string; relation: "child_of" | "parent_of"; otherOwnerId: string; parentType: ParentType }
+  | { ownerId: string; relation: "spouse_of"; otherOwnerId: string; parentType?: undefined };
+
+/** One of a person's links, read from their side. */
+export type PersonLinkRow = {
+  id: string;
+  /** What the *other* person is to this one. */
+  role: "parent" | "child" | "spouse";
+  otherOwnerId: string;
+  otherName: string;
+  parentType: ParentType | null;
+  ended: boolean;
+  endedOn: string | null;
+};
+
+/** Ended rather than removed: a marriage, a guardianship, a step-parent's. A blood or adoptive parent never ends (D16). */
+export function canEnd(link: Pick<PersonLinkRow, "role" | "parentType" | "ended">): boolean {
+  return !link.ended && (link.role === "spouse" || link.parentType === "guardian" || link.parentType === "step");
+}
+
+/** "Step-parent", "Ward", "Former spouse": what the other person is, in words. */
+export function linkLabel(link: Pick<PersonLinkRow, "role" | "parentType" | "ended">): string {
+  const words =
+    link.role === "spouse"
+      ? "Spouse"
+      : link.role === "parent"
+        ? { biological: "Parent", adoptive: "Adoptive parent", step: "Step-parent", guardian: "Guardian" }[link.parentType ?? "biological"]
+        : { biological: "Child", adoptive: "Adopted child", step: "Stepchild", guardian: "Ward" }[link.parentType ?? "biological"];
+  return link.ended ? `Former ${words.toLowerCase()}` : words;
+}
 
 export type Sex = "female" | "male";
 

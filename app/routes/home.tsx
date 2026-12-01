@@ -212,7 +212,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
             </div>
             {mode === "individuals" ? (
               tree.people.length > 0 ? (
-                <TreePicture people={tree.people} edges={tree.edges} me={tree.me} vaultFor={vaultFor} tags={tags} />
+                <TreePicture people={tree.people} edges={tree.edges} me={tree.me} vaultFor={vaultFor} tags={tags} editFor={user.role === "admin" ? (id) => `/people/${id}` : undefined} />
               ) : (
                 <p className="text-sm text-gray-500">Nobody in the family tree that you can see.</p>
               )

@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 
 import type { VaultTransaction } from "./db.server";
-import type { Link, ParentType, Sex } from "./people";
+import { canEnd, type Connection, type Link, type ParentType, type PersonLinkRow, type Sex } from "./people";
 
 export type NewPerson = {
   givenName: string;
@@ -111,23 +111,32 @@ export async function listHousehold(
  * Only what the asker can see, for the same reason as everything else. In
  * practice only an admin reaches the form at all, and an admin sees everybody.
  */
-export async function listAnchors(
-  db: VaultTransaction,
-): Promise<{ ownerId: string; displayName: string; hasParent: boolean }[]> {
-  const rows = await db.execute<{
-    ownerId: string;
-    displayName: string;
-    hasParent: boolean;
-  }>(sql`
+export type Anchor = {
+  ownerId: string;
+  displayName: string;
+  /** Current spouses: offered first as a new child's other parent. */
+  spouseIds: string[];
+  /** Current parents: a sibling gets these, and a new parent may marry one. */
+  parentIds: string[];
+};
+
+export async function listAnchors(db: VaultTransaction): Promise<Anchor[]> {
+  const rows = await db.execute<Anchor>(sql`
     select
       o.id as "ownerId",
       o.display_name as "displayName",
-      exists (
-        select 1 from relationships r
-        where r.to_owner_id = o.id
-          and r.kind = 'parent_of'
-          and r.ended_on is null
-      ) as "hasParent"
+      array(
+        select case when r.from_owner_id = o.id then r.to_owner_id else r.from_owner_id end
+        from relationships r
+        where r.kind = 'spouse_of' and r.ended_on is null
+          and o.id in (r.from_owner_id, r.to_owner_id)
+        order by 1
+      )::text[] as "spouseIds",
+      array(
+        select r.from_owner_id from relationships r
+        where r.to_owner_id = o.id and r.kind = 'parent_of' and r.ended_on is null
+        order by 1
+      )::text[] as "parentIds"
     from owners o
     join people p on p.owner_id = o.id
     where o.archived_at is null
@@ -135,6 +144,142 @@ export async function listAnchors(
   `);
 
   return [...rows];
+}
+
+export type Done = { ok: true } | { ok: false; problem: string };
+
+export type PersonDetails = {
+  ownerId: string;
+  displayName: string;
+  givenName: string;
+  familyName: string;
+  bornOn: string | null;
+  diedOn: string | null;
+  sex: Sex | null;
+  links: PersonLinkRow[];
+};
+
+/**
+ * One person and their links, for the edit page. Through the ordinary
+ * policies, so somebody this viewer cannot see comes back null.
+ */
+export async function getPerson(db: VaultTransaction, ownerId: string): Promise<PersonDetails | null> {
+  const [person] = await db.execute<Omit<PersonDetails, "links">>(sql`
+    select o.id as "ownerId", o.display_name as "displayName",
+      p.given_name as "givenName", p.family_name as "familyName",
+      to_char(p.born_on, 'YYYY-MM-DD') as "bornOn", to_char(p.died_on, 'YYYY-MM-DD') as "diedOn", p.sex
+    from owners o join people p on p.owner_id = o.id
+    where o.id = ${ownerId}
+  `);
+  if (!person) return null;
+
+  const links = await db.execute<PersonLinkRow>(sql`
+    select r.id,
+      case when r.kind = 'spouse_of' then 'spouse' when r.to_owner_id = ${ownerId} then 'parent' else 'child' end as role,
+      other.id as "otherOwnerId", other.display_name as "otherName",
+      r.parent_type as "parentType", r.ended_on is not null as ended, to_char(r.ended_on, 'YYYY-MM-DD') as "endedOn"
+    from relationships r
+    join owners other on other.id = case when r.from_owner_id = ${ownerId} then r.to_owner_id else r.from_owner_id end
+    where ${ownerId} in (r.from_owner_id, r.to_owner_id)
+    order by r.ended_on nulls first, 2, other.display_name
+  `);
+
+  return { ...person, links: [...links] };
+}
+
+/**
+ * Correct a person's details. The name the vault shows (`owners.display_name`)
+ * follows the two name fields, so the roster, the tree and every drawer agree.
+ */
+export async function updatePerson(
+  db: VaultTransaction,
+  ownerId: string,
+  changes: { givenName: string; familyName: string; bornOn: string | null; diedOn: string | null; sex: Sex | null },
+): Promise<Done> {
+  const givenName = changes.givenName.trim();
+  const familyName = changes.familyName.trim();
+  if (!givenName || !familyName) return { ok: false, problem: "A given name and a family name, please." };
+  if (changes.bornOn && changes.diedOn && changes.diedOn < changes.bornOn) {
+    return { ok: false, problem: "The date they died is before the date they were born." };
+  }
+
+  // An update the policy does not allow matches no row rather than failing, so
+  // the count is the answer: none means this person is not the asker's to edit.
+  const updated = await db.execute(sql`
+    update people set
+      given_name = ${givenName}, family_name = ${familyName},
+      born_on = ${changes.bornOn ? sql`${changes.bornOn}::date` : sql`null`},
+      died_on = ${changes.diedOn ? sql`${changes.diedOn}::date` : sql`null`},
+      sex = ${changes.sex ? sql`${changes.sex}::person_sex` : sql`null`}
+    where owner_id = ${ownerId}
+    returning owner_id
+  `);
+  if (updated.length === 0) return { ok: false, problem: "Only the household administrator can change a person." };
+
+  await db.execute(sql`update owners set display_name = ${`${givenName} ${familyName}`} where id = ${ownerId}`);
+  return { ok: true };
+}
+
+/**
+ * A link between two people already in the tree, said from the first one's
+ * side: "Ira is the parent of Callie". Refused, in words, when it names one
+ * person twice, already exists, or would make somebody their own ancestor;
+ * refused by the database (0009) for anybody but the administrator.
+ */
+export async function connectPeople(db: VaultTransaction, link: Connection): Promise<Done> {
+  if (link.ownerId === link.otherOwnerId) return { ok: false, problem: "Nobody can be linked to themselves." };
+
+  const [from, to] = link.relation === "child_of" ? [link.otherOwnerId, link.ownerId] : [link.ownerId, link.otherOwnerId];
+  const kind = link.relation === "spouse_of" ? "spouse_of" : "parent_of";
+
+  const [existing] = await db.execute<{ n: number }>(sql`
+    select count(*)::int as n from relationships
+    where ended_on is null and kind = ${kind}
+      and ((from_owner_id = ${from} and to_owner_id = ${to})
+        or (${kind} = 'spouse_of' and from_owner_id = ${to} and to_owner_id = ${from}))
+  `);
+  if (existing.n > 0) return { ok: false, problem: "They are already linked that way." };
+
+  if (kind === "parent_of") {
+    // Would the child already be above the parent? Walk up from the parent.
+    const [loop] = await db.execute<{ n: number }>(sql`
+      with recursive above(id) as (
+        select ${from}::uuid
+        union
+        select r.from_owner_id from relationships r join above a on r.to_owner_id = a.id where r.kind = 'parent_of'
+      )
+      select count(*)::int as n from above where id = ${to}
+    `);
+    if (loop.n > 0) return { ok: false, problem: "That would make somebody their own ancestor." };
+  }
+
+  await db.execute(sql`
+    insert into relationships (from_owner_id, to_owner_id, kind, parent_type)
+    values (${from}, ${to}, ${kind}, ${kind === "parent_of" ? sql`${link.parentType}::parent_type` : sql`null`})
+  `);
+  return { ok: true };
+}
+
+/** Date a marriage, guardianship or step-parent's link as ended today. It stays on the tree, dotted (D16). */
+export async function endLink(db: VaultTransaction, linkId: string): Promise<Done> {
+  const [edge] = await db.execute<{ kind: string; parentType: ParentType | null; ended: boolean }>(sql`
+    select kind, parent_type as "parentType", ended_on is not null as ended from relationships where id = ${linkId}
+  `);
+  if (!edge) return { ok: false, problem: "That link is not there." };
+  if (!canEnd({ role: edge.kind === "spouse_of" ? "spouse" : "parent", parentType: edge.parentType, ended: edge.ended })) {
+    return { ok: false, problem: "A parent by birth or adoption is never ended. If it was a mistake, remove it." };
+  }
+
+  const ended = await db.execute(sql`
+    update relationships set ended_on = current_date where id = ${linkId} and ended_on is null returning id
+  `);
+  return ended.length > 0 ? { ok: true } : { ok: false, problem: "Only the household administrator can end a link." };
+}
+
+/** Take away a link entered by mistake. Removing an edge only ever narrows who sees what. */
+export async function removeLink(db: VaultTransaction, linkId: string): Promise<Done> {
+  const removed = await db.execute(sql`delete from relationships where id = ${linkId} returning id`);
+  return removed.length > 0 ? { ok: true } : { ok: false, problem: "Only the household administrator can remove a link." };
 }
 
 /**
@@ -162,6 +307,14 @@ export async function addPerson(
     person.link?.relation === "sibling_of"
       ? await activeParentsOf(db, person.link.anchorOwnerId)
       : [];
+
+  const link = person.link;
+  if (link?.relation === "child_of" && link.otherParentOwnerId === link.anchorOwnerId) {
+    return { ok: false, problem: "The other parent has to be somebody else." };
+  }
+  if (link?.relation === "parent_of" && link.spouseOfOwnerId === link.anchorOwnerId) {
+    return { ok: false, problem: "A parent cannot be married to their own child." };
+  }
 
   if (person.link?.relation === "sibling_of" && parents.length === 0) {
     return {
@@ -237,14 +390,13 @@ function edgesFor(
 
   switch (link.relation) {
     case "child_of":
-      return [
-        {
-          from: link.anchorOwnerId,
-          to: ownerId,
-          kind: "parent_of",
-          parentType: link.parentType,
-        },
-      ];
+      // The other parent, when given, gets the same kind: one sentence, one kind.
+      return [link.anchorOwnerId, link.otherParentOwnerId].filter((p): p is string => Boolean(p)).map((parent) => ({
+        from: parent,
+        to: ownerId,
+        kind: "parent_of" as const,
+        parentType: link.parentType,
+      }));
     case "parent_of":
       return [
         {
@@ -253,6 +405,9 @@ function edgesFor(
           kind: "parent_of",
           parentType: link.parentType,
         },
+        ...(link.spouseOfOwnerId
+          ? [{ from: ownerId, to: link.spouseOfOwnerId, kind: "spouse_of" as const, parentType: null }]
+          : []),
       ];
     case "spouse_of":
       // Stored once, in one direction, and the views read it both ways (D16).

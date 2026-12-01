@@ -41,6 +41,16 @@ export const ACTIONS = {
    * closer in kind to granting a permission than to typing in a name.
    */
   personAdded: "person.added",
+  /** A person's details corrected (0021). The subject is the person; nothing typed is written here. */
+  personEdited: "person.edited",
+  /**
+   * A tree link drawn, dated as ended, or removed between two people already
+   * there (0021): an access-control change, for `personAdded`'s reason. The
+   * subject is the person edited, the target the other end.
+   */
+  linkAdded: "relationship.added",
+  linkEnded: "relationship.ended",
+  linkRemoved: "relationship.removed",
   /**
    * A person was given a sign-in, or an existing one a new link. Either way a
    * credential was handed out, and the log is the only record of who got one

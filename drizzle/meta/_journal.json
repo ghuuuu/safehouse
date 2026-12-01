@@ -148,6 +148,13 @@
       "when": 1792641600000,
       "tag": "0020_settings_row",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1792728000000,
+      "tag": "0021_person_edits",
+      "breakpoints": true
     }
   ]
 }

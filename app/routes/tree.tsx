@@ -105,7 +105,7 @@ export default function FamilyTree({ loaderData }: Route.ComponentProps) {
                 ) : null}
               </p>
             ) : (
-              <TreePicture people={tree.people} edges={tree.edges} me={tree.me} vaultFor={vaultFor} />
+              <TreePicture people={tree.people} edges={tree.edges} me={tree.me} vaultFor={vaultFor} editFor={canAdd && !viewingAs ? (id) => `/people/${id}` : undefined} />
             )}
           </section>
         ) : (

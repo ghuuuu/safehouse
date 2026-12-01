@@ -435,6 +435,10 @@ the materialised table without a single caller changing.
   moment the wills matter most. Their circle continues to see them.
 - Changing which access a step or guardian edge confers is an edit to one view,
   not a migration.
+- Edges are corrected, not rewritten (0021). The administrator may date a
+  marriage, guardianship or step-parent's edge as ended, or remove an edge that
+  was entered by mistake; an edge's ends, kind and parent type never change in
+  place. A biological or adoptive parent edge is never ended, only removed.
 
 ---
 

@@ -10,6 +10,8 @@ export default [
     route("folders", "routes/folders.tsx"),
     // Who documents can be filed to, and the admin's form for adding somebody.
     route("people", "routes/people.tsx"),
+    // One person, admin only: their details, and their links in the tree (0021).
+    route("people/:ownerId", "routes/people.$ownerId.tsx"),
     // The family tree; a click opens /vault?owner= for that person.
     route("tree", "routes/tree.tsx"),
     // Who can see what, admin only: /access?as=<userId> for one account's panel

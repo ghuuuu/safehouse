@@ -44,9 +44,12 @@ export function TreePicture({
   me,
   vaultFor,
   tags,
+  editFor,
 }: {
   people: TreePerson[];
   edges: TreeEdge[];
+  /** The admin's way into a person's edit page; absent for everybody else. Presentation only (0021 decides). */
+  editFor?: (ownerId: string) => string;
   /** The viewer's own person, whom every relationship is named from. */
   me: string | null;
   vaultFor: (ownerId: string) => string;
@@ -352,6 +355,7 @@ export function TreePicture({
           kin={relation(chosen.ownerId)}
           tags={tags?.get(chosen.ownerId) ?? []}
           href={vaultFor(chosen.ownerId)}
+          editHref={editFor?.(chosen.ownerId)}
           onClose={() => setSelected(null)}
         />
       ) : null}
@@ -378,12 +382,14 @@ function PersonPanel({
   kin,
   tags,
   href,
+  editHref,
   onClose,
 }: {
   person: TreePerson;
   kin: string | null;
   tags: MapTag[];
   href: string;
+  editHref?: string;
   onClose: () => void;
 }) {
   const open = useRef<HTMLAnchorElement>(null);
@@ -434,6 +440,11 @@ function PersonPanel({
       <Link ref={open} to={href} className="btn btn-primary justify-center">
         Open their documents
       </Link>
+      {editHref ? (
+        <Link to={editHref} className="btn btn-secondary justify-center">
+          Edit details and family links
+        </Link>
+      ) : null}
     </aside>
   );
 }

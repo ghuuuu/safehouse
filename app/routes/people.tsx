@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
 
 import type { Route } from "./+types/people";
@@ -54,7 +55,8 @@ export async function loader({ request }: Route.LoaderArgs) {
       canAdd ? listAnchors(db) : [],
     ]);
 
-    return { roster, anchors, canAdd };
+    // Whom the form attaches to first: the admin themself, when linked to a person.
+    return { roster, anchors, canAdd, me: user.personOwnerId };
   });
 }
 
@@ -68,7 +70,9 @@ export async function action({ request }: Route.ActionArgs) {
 
   const relation = String(form.get("relation") ?? "");
   const anchorOwnerId = String(form.get("anchorOwnerId") ?? "");
-  const parentType = String(form.get("parentType") ?? "biological") as ParentType;
+  const parentType = (PARENT_TYPES.find((t) => t.value === form.get("parentType"))?.value ?? "biological") as ParentType;
+  // Optional: the child's other parent, and the new parent's partner. Empty is "nobody".
+  const optionalId = (name: string) => String(form.get(name) ?? "").trim() || null;
 
   // "The root of the tree" is a real answer, not a missing one: the first person
   // in a household has nobody to attach to (`PRODUCT.md` §Screens).
@@ -77,9 +81,11 @@ export async function action({ request }: Route.ActionArgs) {
       ? null
       : relation === "spouse_of" || relation === "sibling_of"
         ? { relation, anchorOwnerId }
-        : relation === "child_of" || relation === "parent_of"
-          ? { relation, anchorOwnerId, parentType }
-          : null;
+        : relation === "child_of"
+          ? { relation, anchorOwnerId, parentType, otherParentOwnerId: optionalId("otherParentOwnerId") }
+          : relation === "parent_of"
+            ? { relation, anchorOwnerId, parentType, spouseOfOwnerId: optionalId("spouseOfOwnerId") }
+            : null;
 
   if (relation && relation !== "root" && !link) {
     return { error: "Pick how they are related." };
@@ -284,7 +290,7 @@ export default function People({ loaderData, actionData }: Route.ComponentProps)
 
         {tab === "everyone" ? <Everyone roster={roster} groups={groups} showSignIn={canAdd} /> : null}
         {tab === "sign-ins" ? <SignIns roster={roster} actionData={actionData} /> : null}
-        {tab === "add" ? <AddSomebody anchors={loaderData.anchors} actionData={actionData} /> : null}
+        {tab === "add" ? <AddSomebody anchors={loaderData.anchors} me={loaderData.me} actionData={actionData} /> : null}
       </Page>
     </>
   );
@@ -330,6 +336,12 @@ function Everyone({ roster, groups, showSignIn }: { roster: Row[]; groups: strin
                   <span className="w-20 shrink-0 text-right text-xs text-gray-500">
                     <span className="font-mono">{row.recordCount}</span> {row.recordCount === 1 ? "record" : "records"}
                   </span>
+                  {/* Above the row link's stretched hit area, so it is its own click. */}
+                  {showSignIn && kind === "person" ? (
+                    <Link to={`/people/${row.ownerId}`} className="btn btn-secondary btn-sm relative z-10">
+                      Edit
+                    </Link>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -393,20 +405,24 @@ function SignIns({ roster, actionData }: { roster: Row[]; actionData: Route.Comp
   );
 }
 
-/** Shown only while "child of" or "parent of" is picked (spouse and sibling have no kind). */
-const PARENTAL =
-  "group-has-[option[value=child_of]:checked]/add:flex group-has-[option[value=parent_of]:checked]/add:flex";
+
+type Anchor = Route.ComponentProps["loaderData"]["anchors"][number];
 
 /**
- * One sentence, in the order it is spoken: "___ is the ___ of ___." The
- * relationship is the middle of it rather than a separate step, because every
- * person added to a household is added *in relation to* somebody already
- * there — except the first, who gets "the root".
+ * Two steps, in the order they are spoken: who they are, then where they fit
+ * — "___ is the ___ of ___". The second half asks only what the relation
+ * needs, and says back in one sentence what will be written, so a wrong pick
+ * is caught before it is a wrong edge.
  */
-function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["loaderData"]["anchors"]; actionData: Route.ComponentProps["actionData"] }) {
-  const navigation = useNavigation();
-  const saving = navigation.state === "submitting";
-  const field = "field w-auto";
+function AddSomebody({
+  anchors,
+  me,
+  actionData,
+}: {
+  anchors: Anchor[];
+  me: string | null;
+  actionData: Route.ComponentProps["actionData"];
+}) {
   const added = actionData && "added" in actionData ? actionData : null;
 
   return (
@@ -416,7 +432,10 @@ function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["l
           <p className="text-sm">
             <strong className="font-semibold">{added.addedName}</strong> is in the household.
           </p>
-          <Link to="/tree" className="text-sm underline">See the family tree</Link>
+          <span className="flex gap-4 text-sm">
+            <Link to={`/people/${added.addedId}`} className="underline">Edit them</Link>
+            <Link to="/tree" className="underline">See the family tree</Link>
+          </span>
         </div>
       ) : null}
 
@@ -425,14 +444,71 @@ function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["l
       </h2>
 
       {/* Keyed by who was just added, so a success gives a fresh, empty form. */}
-      {/* group/add: the parent-kind picker and the notes below show only for
-          the relation they are about, by CSS :has() on the picked option. */}
-      <Form key={added?.addedId ?? "first"} method="post" className="group/add flex flex-col gap-5">
+      <AddForm key={added?.addedId ?? "first"} anchors={anchors} me={me} focus={Boolean(added)} actionData={actionData} />
+    </section>
+  );
+}
+
+function AddForm({
+  anchors,
+  me,
+  focus,
+  actionData,
+}: {
+  anchors: Anchor[];
+  me: string | null;
+  focus: boolean;
+  actionData: Route.ComponentProps["actionData"];
+}) {
+  const navigation = useNavigation();
+  const saving = navigation.state === "submitting";
+  const first = anchors.length === 0;
+
+  const [givenName, setGivenName] = useState("");
+  const [relation, setRelation] = useState<string>(first ? "root" : "child_of");
+  const [anchorId, setAnchorId] = useState(anchors.find((a) => a.ownerId === me)?.ownerId ?? anchors[0]?.ownerId ?? "");
+  const anchor = anchors.find((a) => a.ownerId === anchorId);
+  const nameOf = (id: string) => anchors.find((a) => a.ownerId === id)?.displayName ?? "";
+
+  // Defaults that follow the anchor: their one spouse as the other parent,
+  // their one parent as the new parent's partner.
+  const defaultOther = anchor?.spouseIds.length === 1 ? anchor.spouseIds[0] : "";
+  const [otherParent, setOtherParent] = useState<string | null>(null);
+  const other = otherParent ?? defaultOther;
+  const loneParent = anchor?.parentIds.length === 1 ? anchor.parentIds[0] : null;
+  const [marriedToLone, setMarriedToLone] = useState(true);
+
+  const pick = (id: string) => {
+    setAnchorId(id);
+    setOtherParent(null);
+    setMarriedToLone(true);
+  };
+
+  const who = givenName.trim() || "They";
+  const anchorName = anchor?.displayName ?? "";
+  const summary =
+    relation === "root"
+      ? `${who} will be the first person on the tree.`
+      : relation === "child_of"
+        ? `${who} will be the child of ${anchorName}${other ? ` and ${nameOf(other)}` : ""}.`
+        : relation === "parent_of"
+          ? `${who} will be a parent of ${anchorName}${loneParent && marriedToLone ? `, married to ${nameOf(loneParent)}` : ""}.`
+          : relation === "spouse_of"
+            ? `${who} will be married to ${anchorName}.`
+            : anchor && anchor.parentIds.length > 0
+              ? `${who} will share ${anchorName}'s parents: ${anchor.parentIds.map(nameOf).join(" and ")}.`
+              : null;
+  const blocked = relation === "sibling_of" && (anchor?.parentIds.length ?? 0) === 0;
+
+  return (
+    <Form method="post" className="flex flex-col gap-6">
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-3 text-sm font-semibold text-gray-500">1 · Who they are</legend>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Given name
             {/* Focused only after a success, to start the next one. */}
-            <input className="field font-normal" name="givenName" autoComplete="off" required autoFocus={Boolean(added)} />
+            <input className="field font-normal" name="givenName" autoComplete="off" required autoFocus={focus} value={givenName} onChange={(e) => setGivenName(e.target.value)} />
           </label>
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Family name
@@ -447,87 +523,105 @@ function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["l
             <select className="field font-normal" name="sex" defaultValue="">
               <option value="">not recorded</option>
               {SEXES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
+                <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </select>
           </label>
         </div>
+      </fieldset>
 
-        <fieldset className="flex flex-col gap-2 border-t border-gray-200 pt-4">
-          <legend className="sr-only">How they are related</legend>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-3 text-base">
-            <span>They are the</span>
-            <select
-              className={field}
-              name="relation"
-              aria-label="How they are related"
-              defaultValue={anchors.length === 0 ? "root" : "child_of"}
-            >
-              {anchors.length === 0 ? (
-                <option value="root">root of the tree</option>
-              ) : (
-                RELATIONS.map((relation) => (
-                  <option key={relation.value} value={relation.value}>
-                    {relation.label}
-                  </option>
-                ))
-              )}
-            </select>
-            {anchors.length > 0 ? (
-              <select className={`${field} font-semibold`} name="anchorOwnerId" aria-label="To whom" required>
-                {anchors.map((anchor) => (
-                  <option key={anchor.ownerId} value={anchor.ownerId}>
-                    {anchor.displayName}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-          </div>
-          {anchors.length > 0 ? (
-            <label className={`mt-2 hidden flex-col gap-1.5 text-sm font-medium ${PARENTAL}`}>
-              What kind
-              <select className="field w-auto max-w-56 font-normal" name="parentType" defaultValue="biological">
-                {PARENT_TYPES.map((type) => (
-                  <option key={type.value} value={type.value}>
-                    {type.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-        </fieldset>
-
-        {anchors.length === 0 ? (
-          <p className="max-w-prose rounded-md border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
-            There is nobody here yet, so this person is the root of the tree and attaches to nobody.
-          </p>
+      <fieldset className="flex flex-col gap-4 border-t border-gray-200 pt-5">
+        <legend className="sr-only">Where they fit</legend>
+        <p className="text-sm font-semibold text-gray-500">2 · Where they fit</p>
+        {first ? (
+          <>
+            <input type="hidden" name="relation" value="root" />
+            <p className="max-w-prose rounded-md border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
+              There is nobody here yet, so this person is the root of the tree and attaches to nobody.
+            </p>
+          </>
         ) : (
           <>
-            <p className="hidden max-w-prose text-xs text-gray-500 group-has-[option[value=sibling_of]:checked]/add:block">
-              Brothers and sisters are worked out from a shared parent rather than stored, so adding one copies the
-              parents of the person you pick.
-            </p>
-            <p className={`hidden max-w-prose text-xs text-gray-500 ${PARENTAL}`}>
-              A step-parent sees nothing through the tree; a guardian does while the guardianship lasts.
-            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-3 text-base">
+              <span>{givenName.trim() ? <strong className="font-semibold">{givenName.trim()}</strong> : "They"} {givenName.trim() ? "is" : "are"} the</span>
+              <select className="field w-auto" name="relation" aria-label="How they are related" value={relation} onChange={(e) => setRelation(e.target.value)}>
+                {RELATIONS.map((r) => (
+                  <option key={r.value} value={r.value}>{r.label}</option>
+                ))}
+              </select>
+              <select className="field w-auto font-semibold" name="anchorOwnerId" aria-label="To whom" required value={anchorId} onChange={(e) => pick(e.target.value)}>
+                {anchors.map((a) => (
+                  <option key={a.ownerId} value={a.ownerId}>{a.displayName}{a.ownerId === me ? " (you)" : ""}</option>
+                ))}
+              </select>
+            </div>
+
+            {relation === "child_of" ? (
+              <label className="flex flex-col gap-1.5 text-sm font-medium">
+                And of
+                <select className="field w-auto max-w-80 font-normal" name="otherParentOwnerId" value={other} onChange={(e) => setOtherParent(e.target.value)}>
+                  <option value="">nobody else on the tree</option>
+                  {anchor?.spouseIds.length ? (
+                    <optgroup label={`${anchorName}'s spouse`}>
+                      {anchor.spouseIds.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
+                    </optgroup>
+                  ) : null}
+                  <optgroup label="Somebody else">
+                    {anchors
+                      .filter((a) => a.ownerId !== anchorId && !anchor?.spouseIds.includes(a.ownerId))
+                      .map((a) => <option key={a.ownerId} value={a.ownerId}>{a.displayName}</option>)}
+                  </optgroup>
+                </select>
+              </label>
+            ) : null}
+
+            {relation === "child_of" || relation === "parent_of" ? (
+              <label className="flex flex-col gap-1.5 text-sm font-medium">
+                What kind of {relation === "child_of" ? "child" : "parent"}
+                <select className="field w-auto max-w-56 font-normal" name="parentType" defaultValue="biological">
+                  {PARENT_TYPES.map((type) => (
+                    <option key={type.value} value={type.value}>{type.label}</option>
+                  ))}
+                </select>
+                <span className="text-xs font-normal text-gray-500">
+                  A step-parent sees nothing through the tree; a guardian does while the guardianship lasts.
+                </span>
+              </label>
+            ) : null}
+
+            {relation === "parent_of" && loneParent ? (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="spouseOfOwnerId" value={loneParent} checked={marriedToLone} onChange={(e) => setMarriedToLone(e.target.checked)} />
+                Married to {nameOf(loneParent)}, {anchorName}&apos;s other parent
+              </label>
+            ) : null}
+
+            {blocked ? (
+              <p role="alert" className="max-w-prose text-sm text-red-700 dark:text-red-400">
+                {anchorName} has no parents on the tree yet, and brothers and sisters are worked out from a shared parent.
+                Add a parent first, or link one from {anchorName}&apos;s page.
+              </p>
+            ) : null}
           </>
         )}
 
-        {actionData && !("ownerId" in actionData) && "error" in actionData && actionData.error ? (
-          <p role="alert" className="text-sm text-red-700 dark:text-red-400">{actionData.error}</p>
+        {summary && !blocked ? (
+          <p className="rounded-md border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">{summary}</p>
         ) : null}
+      </fieldset>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4">
-          <button className="btn btn-primary" type="submit" disabled={saving}>
-            {saving ? "Adding…" : "Add to the household"}
-          </button>
-          <p className="text-xs text-gray-500 max-w-prose">
-            This does not give them a sign-in. That is a separate step, under Sign-ins.
-          </p>
-        </div>
-      </Form>
-    </section>
+      {actionData && !("ownerId" in actionData) && "error" in actionData && actionData.error ? (
+        <p role="alert" className="text-sm text-red-700 dark:text-red-400">{actionData.error}</p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4">
+        <button className="btn btn-primary" type="submit" disabled={saving || blocked}>
+          {saving ? "Adding…" : "Add to the household"}
+        </button>
+        <p className="text-xs text-gray-500 max-w-prose">
+          This does not give them a sign-in. That is a separate step, under Sign-ins.
+        </p>
+      </div>
+    </Form>
   );
 }
