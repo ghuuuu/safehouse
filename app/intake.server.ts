@@ -582,35 +582,64 @@ export async function saveRead(db: VaultTransaction, intakeId: string, reads: (R
  * intake is deleted in the same transaction. Its blobs are returned for the
  * caller to delete once that has committed.
  *
- * ponytail: building happens inside the transaction, a few seconds for a
- * handful of photographed pages. Move it before the transaction if drafts ever
- * get long enough for that to hold locks noticeably.
+ * Three steps, so that rendering and reading the pages (seconds a page) hold
+ * no connection and no lock: read the draft in one transaction, build the PDF
+ * with none open, then lock the draft in a second transaction and file it only
+ * if nothing about it changed in between. `vault` opens each transaction as
+ * the caller (`withVault` in a route).
  */
 export async function submitIntake(
-  db: VaultTransaction,
+  vault: <T>(work: (db: VaultTransaction) => Promise<T>) => Promise<T>,
   intakeId: string,
   /** The newer version the person has seen and chosen to file over (D42). */
   confirm: { over?: string } = {},
 ): Promise<{ documentId: string; released: string[] }> {
-  // One filing per draft. A second press of File it, or the uploader and the
-  // admin at once, waits here for the first to commit, and then finds the
-  // draft gone rather than filing it a second time.
   if (!isUuid(intakeId)) throw new Response("No such draft.", { status: 404 });
-  const [held] = [...(await db.execute(sql`select 1 from intakes where id = ${intakeId} for update`))];
-  if (!held) throw new UploadRefused("This draft has already been filed or thrown away.");
+
+  const read = await vault(async (db) => {
+    const intake = await readyToFile(db, intakeId, confirm.over);
+    const sources = new Map<string, Buffer>();
+    for (const page of intake.pages) {
+      if (!sources.has(page.sourceId)) sources.set(page.sourceId, await sourceBytes(db, page.sourceId));
+    }
+    const [{ stamp }] = [...(await db.execute<{ stamp: string }>(sql`select updated_at::text as stamp from intakes where id = ${intakeId}`))];
+    return { intake, sources, stamp };
+  });
+
+  const pdf = await buildIntakePdf(read.intake, read.sources);
+
+  return vault(async (db) => {
+    // One filing per draft. A second press of File it, or the uploader and the
+    // admin at once, waits here for the first to commit, and then finds the
+    // draft gone rather than filing it a second time.
+    const [held] = [
+      ...(await db.execute<{ stamp: string }>(sql`select updated_at::text as stamp from intakes where id = ${intakeId} for update`)),
+    ];
+    if (!held) throw new UploadRefused("This draft has already been filed or thrown away.");
+    const intake = await readyToFile(db, intakeId, confirm.over);
+    // Page edits do not touch updated_at, so the pages are compared too.
+    if (held.stamp !== read.stamp || JSON.stringify(intake) !== JSON.stringify(read.intake)) {
+      throw new UploadRefused("This draft changed while it was being filed. Check it and file it again.");
+    }
+    return fileIntake(db, intake, pdf.bytes);
+  });
+}
+
+/** The draft, or the reason it cannot be filed yet. */
+async function readyToFile(db: VaultTransaction, intakeId: string, over?: string): Promise<IntakeView> {
   const intake = await loadIntake(db, intakeId);
-  if (!intake) throw new Response("No such draft.", { status: 404 });
+  if (!intake) throw new UploadRefused("This draft has already been filed or thrown away.");
   if (!intake.ownerId) throw new UploadRefused("Choose whose it is.");
   if (!intake.title) throw new UploadRefused("Give it a name.");
   if (!intake.category) throw new UploadRefused("Choose where it belongs.");
   if (intake.pages.length === 0) throw new UploadRefused("Add at least one page.");
-  if (intake.recordId) await checkStillNewest(db, intake.recordId, intake.baseDocumentId, confirm.over);
+  if (intake.recordId) await checkStillNewest(db, intake.recordId, intake.baseDocumentId, over);
+  return intake;
+}
 
-  const sources = new Map<string, Buffer>();
-  const bytesOf = async (sourceId: string) => {
-    if (!sources.has(sourceId)) sources.set(sourceId, await sourceBytes(db, sourceId));
-    return sources.get(sourceId)!;
-  };
+/** Render, read and assemble every page, then check the result. No database. */
+async function buildIntakePdf(intake: IntakeView, sources: Map<string, Buffer>) {
+  const bytesOf = async (sourceId: string) => sources.get(sourceId)!;
 
   // Whether each uploaded PDF already carries words. A scan does not, and
   // gets an invisible text layer read from its pages, as a photo does.
@@ -651,19 +680,24 @@ export async function submitIntake(
     });
   }
 
-  const pdf = await buildPdf(intake.title, built);
+  const pdf = await buildPdf(intake.title!, built);
   await checkPdf(pdf.bytes, pdf.expected);
+  return pdf;
+}
 
+/** Write the document and its fields, and delete the draft. Inside the locked transaction. */
+async function fileIntake(db: VaultTransaction, intake: IntakeView, bytes: Buffer) {
+  const intakeId = intake.id;
   // A conversion files the PDF as the record's next version (D39, D20); the
   // image version before it stays as history. Anything else is a new record.
   const filed = intake.recordId
-    ? await fileVersion(db, intake.recordId, { mime: "application/pdf", bytes: pdf.bytes })
+    ? await fileVersion(db, intake.recordId, { mime: "application/pdf", bytes })
     : await fileDocument(db, {
-        ownerId: intake.ownerId,
-        category: intake.category,
-        title: intake.title,
+        ownerId: intake.ownerId!,
+        category: intake.category!,
+        title: intake.title!,
         mime: "application/pdf",
-        bytes: pdf.bytes,
+        bytes,
       });
 
   const values: Partial<Record<EditableField, string>> = {};

@@ -85,15 +85,15 @@ describe("a photographed card, filed", () => {
     const photo = await photographedCard();
     const id = await draftWith(USER.maya, photo, "image/jpeg");
 
-    const { documentId, released } = await asUser(USER.maya, async (db) => {
-      await intake.saveDetails(db, id, {
+    await asUser(USER.maya, (db) =>
+      intake.saveDetails(db, id, {
         ownerId: OWNER.maya,
         category: "personal",
         title: `${MARK} a card`,
         values: { expires_on: "2031-04-30", identifier: "ZZ0000001" },
-      });
-      return intake.submitIntake(db, id);
-    });
+      }),
+    );
+    const { documentId, released } = await intake.submitIntake((work) => asUser(USER.maya, work), id);
     await Promise.all(released.map((key) => storage.deleteBlob(key)));
 
     const bytes = await asUser(USER.maya, async (db) => {
@@ -184,7 +184,7 @@ describe("a paper filed as an image before D39", () => {
     const kept = await asUser(USER.maya, (db) => intake.loadIntake(db, id));
     expect([kept!.ownerId, kept!.category, kept!.title]).toEqual([OWNER.maya, "personal", `${MARK} an old image`]);
 
-    const { documentId, released } = await asUser(USER.maya, (db) => intake.submitIntake(db, id));
+    const { documentId, released } = await intake.submitIntake((work) => asUser(USER.maya, work), id);
     await Promise.all(released.map((key) => storage.deleteBlob(key)));
 
     const versions = await owner()`
@@ -213,18 +213,18 @@ describe("two drafts converting the same paper", () => {
     const mine = await asUser(USER.maya, (db) => intake.convertDocument(db, USER.maya, old.documentId));
     const theirs = await asUser(USER.priya, (db) => intake.convertDocument(db, USER.priya, old.documentId));
 
-    const first = await asUser(USER.priya, (db) => intake.submitIntake(db, theirs));
+    const first = await intake.submitIntake((work) => asUser(USER.priya, work), theirs);
     await Promise.all(first.released.map((key) => storage.deleteBlob(key)));
 
-    const refused = await asUser(USER.maya, (db) => intake.submitIntake(db, mine)).catch((e) => e);
+    const refused = await intake.submitIntake((work) => asUser(USER.maya, work), mine).catch((e) => e);
     expect(refused).toBeInstanceOf(intake.NewerVersion);
     expect((refused as InstanceType<typeof intake.NewerVersion>).newerDocumentId).toBe(first.documentId);
 
     // Saying yes to a version that is no longer the newest is still refused.
-    const stale = await asUser(USER.maya, (db) => intake.submitIntake(db, mine, { over: old.documentId })).catch((e) => e);
+    const stale = await intake.submitIntake((work) => asUser(USER.maya, work), mine, { over: old.documentId }).catch((e) => e);
     expect(stale).toBeInstanceOf(intake.NewerVersion);
 
-    const second = await asUser(USER.maya, (db) => intake.submitIntake(db, mine, { over: first.documentId }));
+    const second = await intake.submitIntake((work) => asUser(USER.maya, work), mine, { over: first.documentId });
     await Promise.all(second.released.map((key) => storage.deleteBlob(key)));
 
     const versions = await owner()`
@@ -239,7 +239,7 @@ describe("what stops a draft being filed", () => {
   test("a photo with no outline and no recorded resolution has no size, and says so", async () => {
     const blank = await sharp({ create: { width: 900, height: 700, channels: 3, background: "#808080" } }).jpeg().toBuffer();
     const id = await draftWith(USER.maya, blank, "image/jpeg", `${MARK} no size`);
-    const refused = await asUser(USER.maya, (db) => intake.submitIntake(db, id)).catch((e: Error) => e.message);
+    const refused = await intake.submitIntake((work) => asUser(USER.maya, work), id).catch((e: Error) => e.message);
     expect(refused).toMatch(/Choose a size/);
   });
 
@@ -274,8 +274,8 @@ describe("filing it twice", () => {
     );
 
     const results = await Promise.allSettled([
-      asUser(USER.maya, (db) => intake.submitIntake(db, id)),
-      asUser(USER.priya, (db) => intake.submitIntake(db, id)),
+      intake.submitIntake((work) => asUser(USER.maya, work), id),
+      intake.submitIntake((work) => asUser(USER.priya, work), id),
     ]);
     const filed = results.filter((r) => r.status === "fulfilled");
     for (const r of filed) await Promise.all((r as PromiseFulfilledResult<{ released: string[] }>).value.released.map((k) => storage.deleteBlob(k)));
@@ -283,6 +283,33 @@ describe("filing it twice", () => {
     expect(filed).toHaveLength(1);
     const records = await owner()`select id from records where title = ${title}`;
     expect(records).toHaveLength(1);
+  });
+
+  test("a page turned while the PDF is being built is not filed as it was", async () => {
+    // The PDF is built between two transactions. Turn a page in that gap: the
+    // filing must notice rather than file pages that no longer match the draft.
+    const title = `${MARK} turned mid-filing`;
+    const id = await draftWith(USER.maya, await photographedCard(), "image/jpeg", title);
+    await asUser(USER.maya, (db) =>
+      intake.saveDetails(db, id, { ownerId: OWNER.maya, category: "personal", title, values: {} }),
+    );
+
+    let calls = 0;
+    const refused = await intake
+      .submitIntake(async (work) => {
+        if (calls++ === 1) {
+          await asUser(USER.maya, async (db) => {
+            const page = (await intake.loadIntake(db, id))!.pages[0];
+            await intake.setPage(db, page.id, { rotation: 90 });
+          });
+        }
+        return asUser(USER.maya, work);
+      }, id)
+      .catch((e: Error) => e.message);
+
+    expect(refused).toMatch(/changed while it was being filed/);
+    expect(await owner()`select id from records where title = ${title}`).toHaveLength(0);
+    expect((await owner()`select count(*)::int as n from intakes where id = ${id}`)[0].n).toBe(1);
   });
 });
 

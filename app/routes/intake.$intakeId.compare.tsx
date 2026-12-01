@@ -56,7 +56,7 @@ export async function action({ request, params }: Route.ActionArgs) {
       await Promise.all(released.map((key) => deleteBlob(key)));
       return redirect(`/record/${String(form.get("over"))}`);
     }
-    const filed = await withVault(request, (db) => submitIntake(db, id, { over: String(form.get("over") ?? "") }));
+    const filed = await submitIntake((work) => withVault(request, work), id, { over: String(form.get("over") ?? "") });
     await Promise.all(filed.released.map((key) => deleteBlob(key)));
     return redirect(`/record/${filed.documentId}`);
   } catch (error) {

@@ -123,7 +123,7 @@ export async function action({ request, params }: Route.ActionArgs) {
       case "file": {
         // What is in the form is what was checked: saved, then filed.
         await saveDetailsFrom(request, id, form);
-        const filed = await withVault(request, (db) => submitIntake(db, id));
+        const filed = await submitIntake((work) => withVault(request, work), id);
         await Promise.all(filed.released.map((key) => deleteBlob(key)));
         return redirect(`/record/${filed.documentId}`);
       }
