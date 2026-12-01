@@ -30,8 +30,11 @@ type Tab = (typeof TABS)[number]["value"];
  * to `/vault?owner=`, which narrows rows the vault's own policies returned and
  * cannot add any (`app/vault.server.ts`).
  *
- * The payload is a name, a deceased flag and sex per person. No given name,
- * family name or date of birth, because nothing here draws them.
+ * The payload is a name, a deceased flag, sex, an age in whole years and a
+ * paper count per person, and the viewer's own person id. No given name,
+ * family name or date of birth: the age is worked out in the database, so the
+ * date never reaches the browser. Relationships ("Mother") are named in the
+ * page from the lines already sent (`app/kinship.ts`).
  */
 export async function loader({ request }: Route.LoaderArgs) {
   const view = await resolveViewContext(request);
@@ -88,7 +91,7 @@ export default function FamilyTree({ loaderData }: Route.ComponentProps) {
             options={TABS.map((t) => ({ to: tabHref(t.value), label: t.label, current: tab === t.value }))}
           />
           <p className="text-sm text-gray-500 max-w-prose">
-            Who documents belong to. Pick anyone to see their documents.
+            Who documents belong to, and how they are related to you.
           </p>
         </div>
 
@@ -102,7 +105,7 @@ export default function FamilyTree({ loaderData }: Route.ComponentProps) {
                 ) : null}
               </p>
             ) : (
-              <TreePicture people={tree.people} edges={tree.edges} vaultFor={vaultFor} />
+              <TreePicture people={tree.people} edges={tree.edges} me={tree.me} vaultFor={vaultFor} />
             )}
           </section>
         ) : (

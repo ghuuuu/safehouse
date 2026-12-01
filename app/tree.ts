@@ -14,6 +14,8 @@ export type TreePerson = {
   sex: "female" | "male" | null;
   /** How many records the vault would list for them, to this viewer. */
   papers: number;
+  /** Whole years lived, to today or to the day they died. Null when no birth date. */
+  age: number | null;
 };
 
 export type TreeEdge = {
@@ -29,6 +31,8 @@ export type TreeEdge = {
 export type OwnerLink = { ownerId: string; name: string; papers: number };
 
 export type FamilyTree = {
+  /** The viewer's own person, the one every relationship is named from. Null for an account attached to nobody. */
+  me: string | null;
   people: TreePerson[];
   edges: TreeEdge[];
   businesses: OwnerLink[];

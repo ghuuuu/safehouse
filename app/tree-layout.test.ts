@@ -11,6 +11,7 @@ const PEOPLE: TreePerson[] = NAMES.map((name) => ({
   deceased: name === "frank",
   sex: null,
   papers: 0,
+  age: null,
 }));
 
 const parent = (from: string, to: string, ended = false): TreeEdge => ({
@@ -78,7 +79,7 @@ test("the same household always lays out the same way", () => {
 });
 
 test("a cycle in bad data still finishes, and places everybody", () => {
-  const people = ["a", "b", "c"].map((id) => ({ ownerId: id, name: id, deceased: false, sex: null, papers: 0 }));
+  const people = ["a", "b", "c"].map((id) => ({ ownerId: id, name: id, deceased: false, sex: null, papers: 0, age: null }));
   const edges = [parent("a", "b"), parent("b", "c"), parent("c", "a"), spouse("a", "c")];
 
   const { positions } = layoutTree(people, edges);

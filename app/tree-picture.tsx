@@ -5,9 +5,10 @@
  * through the policies, and draws exactly those.
  */
 
-import { useEffect, useRef } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 
+import { relationTo } from "./kinship";
 import type { TreeEdge, TreePerson } from "./tree";
 import { familyLines, layoutTree, NODE_HEIGHT, NODE_WIDTH } from "./tree-layout";
 
@@ -30,23 +31,31 @@ type Box = { x: number; y: number; w: number; h: number };
 export type MapTag = { text: string; tone: "warn" | "soon" };
 
 /**
- * The tree as an SVG: people are names on raised cards, joined by one quiet
- * line. Drag to pan, pinch, Ctrl-wheel or buttons to zoom. Every person is a
- * link, so Tab reaches them and Enter opens them without a mouse; the tag on
- * a name is in its label too, so it is not colour alone.
+ * The tree as an SVG: people are slim cards (initials, name, how they are
+ * related to the viewer, age) joined by one quiet line. Drag to pan, pinch,
+ * Ctrl-wheel or the buttons on the map to zoom. Every person is a link, so Tab
+ * reaches them; choosing one opens a panel beside the map with their papers,
+ * and the link itself still opens their documents in a new tab. The tag on a
+ * name is in its label too, so it is not colour alone.
  */
 export function TreePicture({
   people,
   edges,
+  me,
   vaultFor,
   tags,
 }: {
   people: TreePerson[];
   edges: TreeEdge[];
+  /** The viewer's own person, whom every relationship is named from. */
+  me: string | null;
   vaultFor: (ownerId: string) => string;
   /** Read by the loader through the viewer's own transaction, like the tree. */
   tags?: Map<string, MapTag[]>;
 }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const relation = (ownerId: string) => relationTo(me, ownerId, people, edges);
+  const chosen = people.find((person) => person.ownerId === selected) ?? null;
   const layout = layoutTree(people, edges);
   const lines = familyLines(edges, layout);
   const whole = {
@@ -80,7 +89,6 @@ export function TreePicture({
   const goal = useRef<Box>(whole);
   const frame = useRef(0);
   const drag = useRef<{ x: number; y: number; t: number; vx: number; vy: number; moved: boolean } | null>(null);
-  const navigate = useNavigate();
 
   const draw = () => {
     const b = view.current;
@@ -173,18 +181,23 @@ export function TreePicture({
     return () => element.removeEventListener("wheel", onWheel);
   }, []);
 
+  // Escape closes the panel, wherever focus is.
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setSelected(null);
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [selected]);
+
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex items-center gap-2 text-sm">
-        <button type="button" className="btn btn-secondary btn-sm min-w-9 px-0" onClick={() => zoom(1 / 1.25)} aria-label="Zoom in"><ZoomGlyph plus /></button>
-        <button type="button" className="btn btn-secondary btn-sm min-w-9 px-0" onClick={() => zoom(1.25)} aria-label="Zoom out"><ZoomGlyph /></button>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => glide(fit())}>Reset</button>
-        <span className="text-xs text-gray-500">
-          <span className="pointer-coarse:hidden">Drag to move around. Pinch, or Ctrl and scroll, to zoom.</span>
-          <span className="hidden pointer-coarse:inline">Swipe sideways to move along.</span>
-        </span>
-      </div>
+      <p className="text-xs text-gray-500">
+        <span className="pointer-coarse:hidden">Drag to move around. Pinch, or Ctrl and scroll, to zoom. Choose anybody for their papers.</span>
+        <span className="hidden pointer-coarse:inline">Swipe sideways to move along. Tap anybody for their papers.</span>
+      </p>
 
+      <div className={chosen ? "grid gap-3 md:grid-cols-[minmax(0,1fr)_17rem]" : "grid"}>
+      <div className="relative min-w-0">
       <svg
         ref={svg}
         role="group"
@@ -255,10 +268,12 @@ export function TreePicture({
         {people.map((person) => {
           const at = layout.positions[person.ownerId];
           const own = tags?.get(person.ownerId) ?? [];
+          const kin = relation(person.ownerId);
+          const isChosen = person.ownerId === selected;
           const description = [
             person.name,
-            person.deceased ? "deceased" : null,
-            `${person.papers} ${person.papers === 1 ? "paper" : "papers"}`,
+            kin,
+            ageWords(person),
             ...own.map((tag) => tag.text),
           ].filter(Boolean).join(", ");
 
@@ -266,62 +281,191 @@ export function TreePicture({
             <a
               key={person.ownerId}
               href={vaultFor(person.ownerId)}
-              aria-label={`${description}. Open their documents.`}
+              aria-label={`${description}. Show their papers.`}
+              aria-current={isChosen ? "true" : undefined}
               className="group outline-none"
               onClick={(event) => {
+                // A plain click opens the panel; a modified one is the browser's.
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
                 event.preventDefault();
                 if (drag.current?.moved) return;
-                navigate(vaultFor(person.ownerId));
+                setSelected(isChosen ? null : person.ownerId);
               }}
             >
-              {/* A name on a raised card; hover and focus light its edge in honey. */}
+              {/* A slim raised card; hover, focus and the chosen one light its edge in honey. */}
               <rect
                 x={at.x}
                 y={at.y}
                 width={NODE_WIDTH}
                 height={NODE_HEIGHT}
-                rx={8}
-                strokeWidth={1}
+                rx={10}
+                strokeWidth={isChosen ? 2 : 1}
                 strokeDasharray={person.deceased ? "4 3" : undefined}
                 className={
                   "transition-[stroke] duration-150 group-hover:stroke-accent group-focus-visible:stroke-accent group-focus-visible:[stroke-width:2.5] " +
-                  (person.deceased ? "fill-paper stroke-gray-300" : "fill-[var(--raised)] stroke-gray-200")
+                  (isChosen ? "stroke-accent " : person.deceased ? "stroke-gray-300 " : "stroke-gray-200 ") +
+                  (person.deceased ? "fill-paper" : "fill-[var(--raised)]")
                 }
               />
+              <Initials cx={at.x + 28} cy={at.y + NODE_HEIGHT / 2} r={17} name={person.name} deceased={person.deceased} />
               <text
-                x={at.x + 14}
-                y={at.y + NODE_HEIGHT / 2}
+                x={at.x + 54}
+                y={at.y + (kin || person.age !== null ? 22 : NODE_HEIGHT / 2)}
                 dominantBaseline="central"
-                textAnchor="start"
                 className={"text-[14px] font-semibold " + (person.deceased ? "fill-gray-500" : "fill-gray-950")}
               >
                 {truncate(person.name)}
                 {person.deceased ? " †" : ""}
               </text>
-              <text
-                x={at.x + NODE_WIDTH - 12}
-                y={at.y + NODE_HEIGHT / 2}
-                dominantBaseline="central"
-                textAnchor="end"
-                className="fill-gray-500 font-mono text-[12px]"
-              >
-                {person.papers}
-              </text>
+              {kin || person.age !== null ? (
+                <text x={at.x + 54} y={at.y + 40} dominantBaseline="central" className="fill-gray-500 text-[12px]">
+                  {[kin, ageShort(person)].filter(Boolean).join(" · ")}
+                </text>
+              ) : null}
               {own.length > 0 ? <Tag x={at.x + NODE_WIDTH / 2} y={at.y - 8} tag={own[0]} more={own.length - 1} /> : null}
             </a>
           );
         })}
       </svg>
 
+      {/* On the map's corner where there is room; under it on a phone, where a corner would sit on somebody. */}
+      <div className="mt-2 ml-auto flex w-fit items-center gap-1 rounded-lg border border-gray-200 bg-[var(--sheet)] p-1 shadow-sm md:absolute md:right-2 md:bottom-2 md:mt-0">
+        <button type="button" className="btn btn-secondary btn-sm min-w-9 px-0" onClick={() => zoom(1.25)} aria-label="Zoom out"><ZoomGlyph /></button>
+        <button type="button" className="btn btn-secondary btn-sm min-w-9 px-0" onClick={() => zoom(1 / 1.25)} aria-label="Zoom in"><ZoomGlyph plus /></button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => glide(fit())}>Fit</button>
+      </div>
+      </div>
+
+      {chosen ? (
+        <PersonPanel
+          person={chosen}
+          kin={relation(chosen.ownerId)}
+          tags={tags?.get(chosen.ownerId) ?? []}
+          href={vaultFor(chosen.ownerId)}
+          onClose={() => setSelected(null)}
+        />
+      ) : null}
+      </div>
+
       <p className="text-xs text-gray-500 max-w-prose">
         A couple shares a line, and their children hang from it. The honey
         line is guardianship. Dashed lines have ended (a divorce, a
         guardianship that ran out) and give nobody access. A line that hops
-        over another only crosses it. † has died. The number
-        in a name&apos;s box is how many papers you can see for them.
+        over another only crosses it. † has died, and the age beside them is
+        the age they reached.
       </p>
     </section>
   );
+}
+
+/**
+ * The chosen person, beside the map rather than instead of it. Everything in
+ * it was already on the page: the loader read it through the viewer's own
+ * transaction.
+ */
+function PersonPanel({
+  person,
+  kin,
+  tags,
+  href,
+  onClose,
+}: {
+  person: TreePerson;
+  kin: string | null;
+  tags: MapTag[];
+  href: string;
+  onClose: () => void;
+}) {
+  const open = useRef<HTMLAnchorElement>(null);
+  // Focus follows the choice, so a keyboard lands on the next useful thing.
+  useEffect(() => open.current?.focus(), [person.ownerId]);
+
+  return (
+    <aside aria-label={person.name} className="sheet flex flex-col gap-4 p-4">
+      <div className="flex items-start gap-3">
+        <svg aria-hidden width="48" height="48" viewBox="0 0 48 48" className="shrink-0">
+          <Initials cx={24} cy={24} r={23} name={person.name} deceased={person.deceased} size={16} />
+        </svg>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-base font-semibold">
+            {person.name}
+            {person.deceased ? " †" : ""}
+          </h2>
+          <p className="text-sm text-gray-500">{[kin, ageWords(person)].filter(Boolean).join(" · ")}</p>
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm min-w-9 px-0" onClick={onClose} aria-label="Close">
+          <svg aria-hidden width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square">
+            <path d="M2 2l8 8M10 2l-8 8" />
+          </svg>
+        </button>
+      </div>
+
+      <p className="text-sm">
+        <span className="font-mono">{person.papers}</span> {person.papers === 1 ? "paper" : "papers"} you can see
+      </p>
+
+      {tags.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5">
+          {tags.map((tag) => (
+            <li
+              key={tag.text}
+              className="rounded-md px-2 py-0.5 text-xs font-semibold"
+              style={{
+                color: tag.tone === "warn" ? "var(--warn)" : "var(--soon-ink)",
+                background: `color-mix(in oklab, ${tag.tone === "warn" ? "var(--warn)" : "var(--soon-ink)"} 16%, transparent)`,
+              }}
+            >
+              {tag.text}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <Link ref={open} to={href} className="btn btn-primary justify-center">
+        Open their documents
+      </Link>
+    </aside>
+  );
+}
+
+/** Initials in a circle: there are no photos in a vault (`users.image` is unused on purpose). */
+function Initials({ cx, cy, r, name, deceased, size = 12 }: { cx: number; cy: number; r: number; name: string; deceased: boolean; size?: number }) {
+  return (
+    <g aria-hidden>
+      <circle cx={cx} cy={cy} r={r} fill={deceased ? "var(--paper)" : "var(--accent-tint)"} stroke={deceased ? "var(--line)" : "none"} strokeDasharray={deceased ? "3 3" : undefined} />
+      <text
+        x={cx}
+        y={cy}
+        dominantBaseline="central"
+        textAnchor="middle"
+        fill={deceased ? "var(--line)" : "var(--accent-deep)"}
+        style={{ fontSize: size }}
+        className="font-semibold"
+      >
+        {initials(name)}
+      </text>
+    </g>
+  );
+}
+
+function initials(name: string): string {
+  const words = name.trim().split(/\s+/);
+  const first = words[0]?.[0] ?? "";
+  const last = words.length > 1 ? words[words.length - 1][0] : "";
+  return (first + last).toUpperCase();
+}
+
+/** On the card: "74", or "<1" for a baby. */
+function ageShort(person: TreePerson): string | null {
+  if (person.age === null) return null;
+  return person.age < 1 ? "<1" : String(person.age);
+}
+
+/** In a label or the panel, said in full. */
+function ageWords(person: TreePerson): string | null {
+  if (person.age === null) return null;
+  const years = person.age < 1 ? "under a year" : `${person.age} ${person.age === 1 ? "year" : "years"}`;
+  return person.deceased ? `died aged ${years}` : `aged ${years}`;
 }
 
 function Label({ x, y, text, anchor }: { x: number; y: number; text: string; anchor: "start" | "end" }) {

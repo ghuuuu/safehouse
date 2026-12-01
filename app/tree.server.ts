@@ -8,8 +8,12 @@
  * the viewer cannot see.
  *
  * Only what is drawn is selected: a name, whether the person has died, sex
- * where it was recorded, and how many papers they have. Not given name, family
- * name or date of birth.
+ * where it was recorded, their age in whole years, and how many papers they
+ * have. Not given name, family name or date of birth: the age is worked out
+ * here, so the date it comes from never leaves the database.
+ *
+ * `me` is the viewer's own person, read from their own `users` row (the only
+ * one `users_read` gives a member). Under view-as it is the viewed user's.
  *
  * The paper count is a listing, so it reads exactly what the vault lists:
  * records with at least one version the viewer may see (`latestVersions` in
@@ -32,6 +36,7 @@ export async function getFamilyTree(db: VaultTransaction): Promise<FamilyTree> {
     deceased: boolean | null;
     sex: TreePerson["sex"];
     papers: number;
+    age: number | null;
   }>(sql`
     select
       o.id as "ownerId",
@@ -39,6 +44,7 @@ export async function getFamilyTree(db: VaultTransaction): Promise<FamilyTree> {
       o.display_name as name,
       p.died_on is not null as deceased,
       p.sex,
+      extract(year from age(coalesce(p.died_on, current_date), p.born_on))::int as age,
       (
         select count(distinct d.record_id)::int
         from documents d join records r on r.id = d.record_id
@@ -66,16 +72,24 @@ export async function getFamilyTree(db: VaultTransaction): Promise<FamilyTree> {
   const rows = [...owners];
   const people = rows
     .filter((row) => row.kind === "person")
-    .map(({ ownerId, name, deceased, sex, papers }) => ({
+    .map(({ ownerId, name, deceased, sex, papers, age }) => ({
       ownerId,
       name,
       deceased: deceased === true,
       sex: sex ?? null,
       papers,
+      age: age ?? null,
     }));
   const visible = new Set(people.map((person) => person.ownerId));
 
+  const [self] = [
+    ...(await db.execute<{ me: string | null }>(sql`
+      select person_owner_id as me from users where id = current_app_user()
+    `)),
+  ];
+
   return {
+    me: self?.me && visible.has(self.me) ? self.me : null,
     people,
     // Already guaranteed by `relationships_read`. Checked again so an archived
     // person, who is visible but not drawn, does not leave a line to nothing.

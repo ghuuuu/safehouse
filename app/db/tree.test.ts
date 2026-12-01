@@ -124,10 +124,34 @@ test("the tree carries nothing it does not draw", async () => {
   const tree = await treeFor(USER.priya);
 
   for (const person of tree.people) {
-    // The paper count is drawn beside the name; see "the number beside a name".
-    expect(Object.keys(person).sort()).toEqual(["deceased", "name", "ownerId", "papers", "sex"]);
+    // The paper count is in the person's panel; see "the number beside a name".
+    // Age is a whole number of years, worked out here so the date it comes
+    // from never leaves the server.
+    expect(Object.keys(person).sort()).toEqual(["age", "deceased", "name", "ownerId", "papers", "sex"]);
   }
   expect(JSON.stringify(tree)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+});
+
+describe("age and whose eyes", () => {
+  test("is years lived: to today, or to the day they died", async () => {
+    const tree = await treeFor(USER.priya);
+    const of = (id: string) => tree.people.find((person) => person.ownerId === id)!;
+    const today = new Date();
+    const yearsSince = (y: number, m: number, d: number) =>
+      today.getFullYear() - y - (today.getMonth() + 1 < m || (today.getMonth() + 1 === m && today.getDate() < d) ? 1 : 0);
+
+    // Frank: born 1949-11-19, died 2021-06-02. Fixed for ever.
+    expect(of(OWNER.frank).age).toBe(71);
+    // Rose: born 1951-03-04, alive.
+    expect(of(OWNER.rose).age).toBe(yearsSince(1951, 3, 4));
+  });
+
+  test("names the viewer's own person, so a card can say how they are related", async () => {
+    expect((await treeFor(USER.maya)).me).toBe(OWNER.maya);
+    expect((await treeFor(USER.priya)).me).toBe(OWNER.priya);
+    // An account attached to nobody is related to nobody.
+    expect((await treeFor(USER.sam)).me).toBeNull();
+  });
 });
 
 describe("the number beside a name", () => {
