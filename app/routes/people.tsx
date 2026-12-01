@@ -393,6 +393,10 @@ function SignIns({ roster, actionData }: { roster: Row[]; actionData: Route.Comp
   );
 }
 
+/** Shown only while "child of" or "parent of" is picked (spouse and sibling have no kind). */
+const PARENTAL =
+  "group-has-[option[value=child_of]:checked]/add:flex group-has-[option[value=parent_of]:checked]/add:flex";
+
 /**
  * One sentence, in the order it is spoken: "___ is the ___ of ___." The
  * relationship is the middle of it rather than a separate step, because every
@@ -421,7 +425,9 @@ function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["l
       </h2>
 
       {/* Keyed by who was just added, so a success gives a fresh, empty form. */}
-      <Form key={added?.addedId ?? "first"} method="post" className="flex flex-col gap-5">
+      {/* group/add: the parent-kind picker and the notes below show only for
+          the relation they are about, by CSS :has() on the picked option. */}
+      <Form key={added?.addedId ?? "first"} method="post" className="group/add flex flex-col gap-5">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Given name
@@ -480,8 +486,8 @@ function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["l
             ) : null}
           </div>
           {anchors.length > 0 ? (
-            <label className="mt-2 flex flex-col gap-1.5 text-sm font-medium">
-              If a parent or child: what kind
+            <label className={`mt-2 hidden flex-col gap-1.5 text-sm font-medium ${PARENTAL}`}>
+              What kind
               <select className="field w-auto max-w-56 font-normal" name="parentType" defaultValue="biological">
                 {PARENT_TYPES.map((type) => (
                   <option key={type.value} value={type.value}>
@@ -498,11 +504,15 @@ function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["l
             There is nobody here yet, so this person is the root of the tree and attaches to nobody.
           </p>
         ) : (
-          <p className="max-w-prose text-xs text-gray-500">
-            Brothers and sisters are worked out from a shared parent rather than stored, so adding one copies the
-            parents of the person you pick. A step-parent sees nothing through the tree; a guardian does while the
-            guardianship lasts.
-          </p>
+          <>
+            <p className="hidden max-w-prose text-xs text-gray-500 group-has-[option[value=sibling_of]:checked]/add:block">
+              Brothers and sisters are worked out from a shared parent rather than stored, so adding one copies the
+              parents of the person you pick.
+            </p>
+            <p className={`hidden max-w-prose text-xs text-gray-500 ${PARENTAL}`}>
+              A step-parent sees nothing through the tree; a guardian does while the guardianship lasts.
+            </p>
+          </>
         )}
 
         {actionData && !("ownerId" in actionData) && "error" in actionData && actionData.error ? (
