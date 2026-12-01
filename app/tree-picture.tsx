@@ -311,9 +311,10 @@ export function TreePicture({
               <Initials cx={at.x + 28} cy={at.y + NODE_HEIGHT / 2} r={17} name={person.name} deceased={person.deceased} />
               {(() => {
                 const lines = nameLines(person.name + (person.deceased ? " †" : ""));
-                const meta = [kin, ageShort(person), SEX_MARK[person.sex ?? ""]].filter(Boolean).join(" · ");
+                const meta = [kin, ageShort(person)].filter(Boolean).join(" · ");
+                const mark = SEX_MARK[person.sex ?? ""] ?? SEX_MARK.none;
                 // The block of lines, centred in the card: 17px a name line, 19 the meta line.
-                const top = at.y + (NODE_HEIGHT - lines.length * 17 - (meta ? 19 : 0)) / 2;
+                const top = at.y + (NODE_HEIGHT - lines.length * 17 - 19) / 2;
                 return (
                   <>
                     <text className={"text-[14px] font-semibold " + (person.deceased ? "fill-gray-500" : "fill-gray-950")}>
@@ -323,11 +324,10 @@ export function TreePicture({
                         </tspan>
                       ))}
                     </text>
-                    {meta ? (
-                      <text x={at.x + 54} y={top + lines.length * 17 + 11} dominantBaseline="central" className="fill-gray-500 text-[12px]">
-                        {meta}
-                      </text>
-                    ) : null}
+                    <text x={at.x + 54} y={top + lines.length * 17 + 11} dominantBaseline="central" className="fill-gray-500 text-[12px]">
+                      {meta ? `${meta} · ` : ""}
+                      <tspan className={`text-[15px] font-semibold ${mark.colour}`}>{mark.glyph}</tspan>
+                    </text>
                   </>
                 );
               })()}
@@ -501,8 +501,12 @@ function Tag({ x, y, tag, more }: { x: number; y: number; tag: MapTag; more: num
   );
 }
 
-/** ♀ / ♂ after the age; nothing when sex is not recorded (D33). */
-const SEX_MARK: Record<string, string> = { female: "♀", male: "♂" };
+/** ♀ / ♂ after the age, in colour; a grey dash when sex is not recorded (D33). */
+const SEX_MARK: Record<string, { glyph: string; colour: string }> = {
+  female: { glyph: "♀", colour: "fill-pink-400" },
+  male: { glyph: "♂", colour: "fill-sky-400" },
+  none: { glyph: "–", colour: "fill-gray-500" },
+};
 
 /**
  * The whole name, wrapped at word breaks onto at most two lines of about 16
