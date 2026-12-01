@@ -3,7 +3,9 @@ import { sql } from "drizzle-orm";
 
 import type { Route } from "./+types/upload";
 import { requireUser, withVault } from "../session.server";
-import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_BYTES } from "../documents";
+import { ACCEPTED_TYPES, MAX_UPLOAD_BYTES } from "../documents";
+import { TitleAndCategory, ownerOptions } from "../document-kinds";
+import { Combobox } from "../combobox";
 import { draftFromUploads, refusedByPolicy } from "../intake-request.server";
 import { UploadRefused } from "../upload.server";
 import { Masthead, Page } from "../masthead";
@@ -105,59 +107,21 @@ export default function Upload({ loaderData, actionData }: Route.ComponentProps)
             encType="multipart/form-data"
             className="sheet flex flex-col gap-5 p-5 md:p-6"
           >
-            <label className="flex flex-col gap-1.5 text-sm font-medium">
+            <div className="flex flex-col gap-1.5 text-sm font-medium">
               Whose is it?
-              <select
+              <Combobox
                 name="ownerId"
+                label="Whose is it?"
                 required
                 // Nothing pre-chosen when there is a choice: a default here is
                 // how a passport gets filed under whoever sorts first.
                 defaultValue={owners.length === 1 ? owners[0].id : ""}
-                className="field font-normal"
-              >
-                {owners.length === 1 ? null : (
-                  <option value="" disabled>
-                    Choose a person, business or the household
-                  </option>
-                )}
-                {owners.map((owner) => (
-                  <option key={owner.id} value={owner.id}>
-                    {owner.displayName}
-                    {owner.kind === "person" ? "" : ` (${owner.kind})`}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-sm font-medium">
-              What is it?
-              <input
-                name="title"
-                required
-                maxLength={200}
-                placeholder="Passport, council tax bill, boiler warranty"
-                className="field font-normal"
+                placeholder="Search a person, business or the household"
+                options={ownerOptions(owners)}
               />
-            </label>
+            </div>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Where does it belong?
-              <select
-                name="category"
-                required
-                defaultValue=""
-                className="field font-normal"
-              >
-                <option value="" disabled>
-                  Choose a kind
-                </option>
-                {CATEGORIES.map((category) => (
-                  <option key={category} value={category}>
-                    {category[0].toUpperCase() + category.slice(1)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <TitleAndCategory required />
 
             <label className="flex flex-col gap-1.5 text-sm font-medium">
               The pages: photos or PDFs, as many as it has

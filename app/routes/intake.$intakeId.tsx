@@ -3,7 +3,9 @@ import { Form, Link, redirect, useNavigation } from "react-router";
 import { sql } from "drizzle-orm";
 
 import type { Route } from "./+types/intake.$intakeId";
-import { ACCEPTED_TYPES, CATEGORIES } from "../documents";
+import { ACCEPTED_TYPES } from "../documents";
+import { Combobox } from "../combobox";
+import { TitleAndCategory, ownerOptions } from "../document-kinds";
 import {
   clearIdentifier,
   discardIntake,
@@ -211,26 +213,17 @@ export default function Intake({ loaderData, actionData }: Route.ComponentProps)
             </p>
           ) : (
             <>
-              <label className="flex flex-col gap-1.5 text-sm font-medium">
+              <div className="flex flex-col gap-1.5 text-sm font-medium">
                 Whose is it?
-                <select name="ownerId" defaultValue={intake.ownerId ?? ""} className="field font-normal">
-                  <option value="">Choose a person, business or the household</option>
-                  {owners.map((o) => (
-                    <option key={o.id} value={o.id}>{o.displayName}{o.kind === "person" ? "" : ` (${o.kind})`}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm font-medium">
-                What is it?
-                <input name="title" maxLength={200} defaultValue={intake.title ?? ""} placeholder="Passport, council tax bill" className="field font-normal" />
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm font-medium">
-                Where does it belong?
-                <select name="category" defaultValue={intake.category ?? ""} className="field font-normal">
-                  <option value="">Choose a kind</option>
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}
-                </select>
-              </label>
+                <Combobox
+                  name="ownerId"
+                  label="Whose is it?"
+                  defaultValue={intake.ownerId ?? ""}
+                  placeholder="Search a person, business or the household"
+                  options={ownerOptions(owners)}
+                />
+              </div>
+              <TitleAndCategory defaultTitle={intake.title ?? ""} defaultCategory={intake.category ?? ""} />
             </>
           )}
 
