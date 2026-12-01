@@ -17,7 +17,7 @@
 import type { TreeEdge, TreePerson } from "./tree";
 
 export const NODE_WIDTH = 184;
-export const NODE_HEIGHT = 56;
+export const NODE_HEIGHT = 70;
 const GAP_X = 48;
 const GAP_Y = 96;
 

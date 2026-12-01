@@ -274,6 +274,7 @@ export function TreePicture({
             person.name,
             kin,
             ageWords(person),
+            person.sex,
             ...own.map((tag) => tag.text),
           ].filter(Boolean).join(", ");
 
@@ -308,20 +309,28 @@ export function TreePicture({
                 }
               />
               <Initials cx={at.x + 28} cy={at.y + NODE_HEIGHT / 2} r={17} name={person.name} deceased={person.deceased} />
-              <text
-                x={at.x + 54}
-                y={at.y + (kin || person.age !== null ? 22 : NODE_HEIGHT / 2)}
-                dominantBaseline="central"
-                className={"text-[14px] font-semibold " + (person.deceased ? "fill-gray-500" : "fill-gray-950")}
-              >
-                {truncate(person.name)}
-                {person.deceased ? " †" : ""}
-              </text>
-              {kin || person.age !== null ? (
-                <text x={at.x + 54} y={at.y + 40} dominantBaseline="central" className="fill-gray-500 text-[12px]">
-                  {[kin, ageShort(person)].filter(Boolean).join(" · ")}
-                </text>
-              ) : null}
+              {(() => {
+                const lines = nameLines(person.name + (person.deceased ? " †" : ""));
+                const meta = [kin, ageShort(person), SEX_MARK[person.sex ?? ""]].filter(Boolean).join(" · ");
+                // The block of lines, centred in the card: 17px a name line, 19 the meta line.
+                const top = at.y + (NODE_HEIGHT - lines.length * 17 - (meta ? 19 : 0)) / 2;
+                return (
+                  <>
+                    <text className={"text-[14px] font-semibold " + (person.deceased ? "fill-gray-500" : "fill-gray-950")}>
+                      {lines.map((line, i) => (
+                        <tspan key={i} x={at.x + 54} y={top + 8.5 + i * 17} dominantBaseline="central">
+                          {line}
+                        </tspan>
+                      ))}
+                    </text>
+                    {meta ? (
+                      <text x={at.x + 54} y={top + lines.length * 17 + 11} dominantBaseline="central" className="fill-gray-500 text-[12px]">
+                        {meta}
+                      </text>
+                    ) : null}
+                  </>
+                );
+              })()}
               {own.length > 0 ? <Tag x={at.x + NODE_WIDTH / 2} y={at.y - 8} tag={own[0]} more={own.length - 1} /> : null}
             </a>
           );
@@ -492,8 +501,24 @@ function Tag({ x, y, tag, more }: { x: number; y: number; tag: MapTag; more: num
   );
 }
 
-function truncate(name: string): string {
-  return name.length > 15 ? `${name.slice(0, 14)}…` : name;
+/** ♀ / ♂ after the age; nothing when sex is not recorded (D33). */
+const SEX_MARK: Record<string, string> = { female: "♀", male: "♂" };
+
+/**
+ * The whole name, wrapped at word breaks onto at most two lines of about 16
+ * characters (what fits beside the initials at 14px). Only a name too long for
+ * two lines is cut, and the panel still shows it in full.
+ */
+export function nameLines(name: string, width = 16): string[] {
+  const lines: string[] = [];
+  for (const word of name.trim().split(/\s+/)) {
+    const last = lines.length - 1;
+    if (last >= 0 && (lines[last] + " " + word).length <= width) lines[last] += " " + word;
+    else lines.push(word);
+  }
+  if (lines.length <= 2) return lines;
+  const second = lines.slice(1).join(" ");
+  return [lines[0], second.length > width ? `${second.slice(0, width - 1)}…` : second];
 }
 
 /** The zoom buttons' marks, drawn rather than typed. */
