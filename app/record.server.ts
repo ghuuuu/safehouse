@@ -20,6 +20,7 @@ import { sql } from "drizzle-orm";
 import { ACTIONS, record as logEvent } from "./activity.server";
 import type { VaultTransaction } from "./db.server";
 import { identifierColumns, openIdentifier } from "./field-crypto.server";
+import { DETAIL, isDetailKey } from "./document-fields";
 import { isUuid } from "./ids";
 
 /** The fields a person may fill in or correct. */
@@ -34,6 +35,14 @@ export const EDITABLE_FIELDS = [
 ] as const;
 
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
+
+/** A column above, or a kind's own detail (`detail.<name>`, document-fields.ts), kept in `documents.details`. */
+export function isFieldKey(key: string): boolean {
+  return (EDITABLE_FIELDS as readonly string[]).includes(key) || isDetailKey(key);
+}
+
+/** A detail's longest value: an address is long, a paragraph is not a field. */
+const DETAIL_MAX = 500;
 
 /** Masked everywhere until asked for by name, with a password behind it. */
 export const MASKED_FIELDS: EditableField[] = ["identifier"];
@@ -72,6 +81,8 @@ export type RecordView = {
     /** Whether a number is on file. Never the number itself. */
     hasIdentifier: boolean;
     confirmedFields: string[];
+    /** The kind's own fields, keyed `detail.<name>`. */
+    details: Record<string, string>;
   };
   /** What the reader last made of this document. Never authoritative (D26). */
   extraction: Record<string, unknown>;
@@ -97,6 +108,7 @@ export async function findRecordView(
       -- Whether, never what. The number itself never joins this payload.
       (d.identifier_sealed is not null) as "hasIdentifier",
       d.confirmed_fields as "confirmedFields",
+      d.details,
       d.extraction
     from documents d
     join records r on r.id = d.record_id
@@ -147,6 +159,11 @@ export async function findRecordView(
       originalLocationNote: (row.originalLocationNote as string | null) ?? null,
       hasIdentifier: row.hasIdentifier as boolean,
       confirmedFields: (row.confirmedFields as string[]) ?? [],
+      details: Object.fromEntries(
+        Object.entries((row.details as Record<string, unknown> | null) ?? {})
+          .filter(([, v]) => typeof v === "string")
+          .map(([k, v]) => [DETAIL + k, v as string]),
+      ),
     },
     extraction: sealedExtraction(row.extraction),
     pages: [...pages],
@@ -180,24 +197,26 @@ function asDate(value: unknown): string | null {
 export async function saveFields(
   db: VaultTransaction,
   documentId: string,
-  values: Partial<Record<EditableField, string>>,
+  values: Partial<Record<string, string>>,
 ): Promise<boolean> {
-  const given = EDITABLE_FIELDS.filter((field) => field in values);
+  const given = Object.keys(values).filter(isFieldKey);
   if (given.length === 0) return false;
 
   const confirmed = given.filter((field) => (values[field] ?? "").trim() !== "");
   const cleared = given.filter((field) => (values[field] ?? "").trim() === "");
 
-  const assignments = given.map((field) => {
+  const assignments = given.filter((field) => !isDetailKey(field)).map((field) => {
     const value = (values[field] ?? "").trim();
     if (field === "identifier") return sealedAssignment(value, documentId);
 
     const next = value === "" ? sql`null` : sql`${value}`;
 
     // Dates have to be cast; everything else is text already.
-    const typed = DATE_FIELDS.has(field) ? sql`${next}::date` : next;
+    const typed = DATE_FIELDS.has(field as EditableField) ? sql`${next}::date` : next;
     return sql`${sql.raw(field)} = ${typed}`;
   });
+  const details = detailsAssignment(given.filter(isDetailKey), values);
+  if (details) assignments.push(details);
 
   // Both lists arrive as jsonb rather than as a Postgres array, because an
   // empty text[] parameter renders as `()` and is a syntax error — and the
@@ -233,6 +252,25 @@ function sealedAssignment(value: string, documentId: string) {
   const columns = identifierColumns(value || null, documentId);
   return sql`identifier_sealed = ${columns.sealed}, identifier_fp = ${columns.fp},
     identifier_last4_fp = ${columns.last4}`;
+}
+
+/**
+ * The kind's details, merged into `documents.details`: given ones set, emptied
+ * ones removed, the rest left as they were. Keys are stored without the
+ * `detail.` prefix the forms use.
+ */
+function detailsAssignment(keys: string[], values: Partial<Record<string, string>>) {
+  if (keys.length === 0) return null;
+  const set: Record<string, string> = {};
+  const removed: string[] = [];
+  for (const key of keys) {
+    const value = (values[key] ?? "").trim().slice(0, DETAIL_MAX);
+    const name = key.slice(DETAIL.length);
+    if (value) set[name] = value;
+    else removed.push(name);
+  }
+  return sql`details = (details || ${JSON.stringify(set)}::jsonb)
+    - array(select jsonb_array_elements_text(${JSON.stringify(removed)}::jsonb))`;
 }
 
 const DATE_FIELDS = new Set<EditableField>([
@@ -283,9 +321,7 @@ export async function saveProposals(
   documentId: string,
   proposals: { field: string; value: string }[],
 ): Promise<{ written: string[]; keptBecauseConfirmed: string[] }> {
-  const usable = proposals.filter((p) =>
-    (EDITABLE_FIELDS as readonly string[]).includes(p.field),
-  );
+  const usable = proposals.filter((p) => isFieldKey(p.field));
 
   if (usable.length === 0) return { written: [], keptBecauseConfirmed: [] };
 
@@ -297,13 +333,19 @@ export async function saveProposals(
   const toWrite = usable.filter((p) => !confirmed.has(p.field));
 
   if (toWrite.length > 0) {
-    const assignments = toWrite.map((p) => {
+    const assignments = toWrite.filter((p) => !isDetailKey(p.field)).map((p) => {
       if (p.field === "identifier") return sealedAssignment(p.value.trim(), documentId);
       const value = DATE_FIELDS.has(p.field as EditableField)
         ? sql`${p.value}::date`
         : sql`${p.value}`;
       return sql`${sql.raw(p.field)} = ${value}`;
     });
+    const detailProposals = toWrite.filter((p) => isDetailKey(p.field));
+    const details = detailsAssignment(
+      detailProposals.map((p) => p.field),
+      Object.fromEntries(detailProposals.map((p) => [p.field, p.value])),
+    );
+    if (details) assignments.push(details);
 
     await db.execute(sql`
       update documents set ${sql.join(assignments, sql`, `)} where id = ${documentId}

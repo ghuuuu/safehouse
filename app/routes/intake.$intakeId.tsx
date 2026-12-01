@@ -24,7 +24,8 @@ import {
 import { draftFromUploads, readInto, refusedByPolicy } from "../intake-request.server";
 import { Masthead, Page } from "../masthead";
 import { PAPER_SIZES, type PaperSize } from "../paper";
-import type { EditableField } from "../record.server";
+import { fieldsFor, isDetailKey, type FieldDef } from "../document-fields";
+import { FieldControl } from "../field-control";
 import { requireUser, withVault } from "../session.server";
 import { requireStepUp } from "../stepup.server";
 import { deleteBlob } from "../storage.server";
@@ -58,18 +59,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   });
 }
 
-const FIELD_LABELS: Record<EditableField, string> = {
-  document_date: "Dated",
-  issued_on: "Issued",
-  expires_on: "Expires",
-  issuer_country: "Issued by",
-  place_of_issue: "Place of issue",
-  original_location_note: "The original is kept",
-  identifier: "Number",
-};
-const DATES = new Set<EditableField>(["document_date", "issued_on", "expires_on"]);
-/** The form's fields, in order. Not `EDITABLE_FIELDS`: that lives in a server module the page cannot load. */
-const FIELDS = Object.keys(FIELD_LABELS) as EditableField[];
+/** What the details form may send: every column and every kind's details (document-fields.ts). */
+const COLUMNS = ["document_date", "issued_on", "expires_on", "issuer_country", "place_of_issue", "original_location_note", "identifier"];
+const isField = (key: string) => COLUMNS.includes(key) || isDetailKey(key);
 
 export async function action({ request, params }: Route.ActionArgs) {
   const id = params.intakeId;
@@ -151,7 +143,7 @@ function saveDetailsFrom(request: Request, id: string, form: FormData) {
       ownerId: String(form.get("ownerId") ?? ""),
       category: String(form.get("category") ?? ""),
       title: String(form.get("title") ?? ""),
-      values: Object.fromEntries(FIELDS.filter((f) => form.has(f)).map((f) => [f, String(form.get(f))])),
+      values: Object.fromEntries([...form.keys()].filter(isField).map((f) => [f, String(form.get(f))])),
     }),
   );
 }
@@ -161,6 +153,9 @@ export default function Intake({ loaderData, actionData }: Route.ComponentProps)
   const busy = useNavigation().state !== "idle";
   const result = actionData as { error?: string; saved?: string } | null | undefined;
   const needsSize = intake.pages.filter((p) => p.kind === "photo" && !p.size).length;
+  // The fields follow the name as it is typed: pick KTP and a KTP's fields appear.
+  const [title, setTitle] = useState(intake.title ?? "");
+  const fields = fieldsFor(intake.recordId ? intake.title : title);
 
   return (
     <>
@@ -223,7 +218,7 @@ export default function Intake({ loaderData, actionData }: Route.ComponentProps)
                   options={ownerOptions(owners)}
                 />
               </div>
-              <TitleAndCategory defaultTitle={intake.title ?? ""} defaultCategory={intake.category ?? ""} />
+              <TitleAndCategory defaultTitle={intake.title ?? ""} defaultCategory={intake.category ?? ""} onTitle={setTitle} />
             </>
           )}
 
@@ -231,8 +226,8 @@ export default function Intake({ loaderData, actionData }: Route.ComponentProps)
             {intake.how ?? "Not read yet."} Whatever is here when you file it is recorded as checked, so clear anything that is wrong.
           </p>
 
-          {FIELDS.map((field) => (
-            <FieldInput key={field} field={field} state={intake.values[field]} hasIdentifier={intake.hasIdentifier} />
+          {fields.map((def) => (
+            <FieldInput key={def.key} def={def} state={intake.values[def.key]} hasIdentifier={intake.hasIdentifier} />
           ))}
 
           {result?.saved ? <p role="status" className="text-sm text-gray-500">{result.saved}</p> : null}
@@ -372,16 +367,19 @@ function SizeForm({ page, children }: { page: IntakePage; children: React.ReactN
   );
 }
 
-function FieldInput({ field, state, hasIdentifier }: { field: EditableField; state?: FieldState; hasIdentifier: boolean }) {
+function FieldInput({ def, state, hasIdentifier }: { def: FieldDef; state?: FieldState; hasIdentifier: boolean }) {
   const read = state && state.source !== "person";
+  const badge = read ? (
+    <em className={`stamp not-italic ${state.verified ? "stamp-quiet" : "stamp-soon"}`}>{state.verified ? "read and checked" : "read by machine"}</em>
+  ) : null;
   const label = (
-    <span className="flex items-center gap-2">
-      {FIELD_LABELS[field]}
-      {read ? <em className="stamp stamp-soon not-italic">read by machine</em> : null}
+    <span className="flex flex-wrap items-center gap-2">
+      {def.label}
+      {badge}
     </span>
   );
 
-  if (field === "identifier") {
+  if (def.key === "identifier") {
     return (
       <div className="flex flex-col gap-1.5 text-sm font-medium">
         <label className="flex flex-col gap-1.5">
@@ -393,6 +391,7 @@ function FieldInput({ field, state, hasIdentifier }: { field: EditableField; sta
             className="field font-mono font-normal"
           />
         </label>
+        {state?.note ? <span className="text-xs font-normal text-gray-500">{state.note}</span> : null}
         {hasIdentifier ? (
           <button type="submit" name="intent" value="forget-number" className="self-start text-sm font-normal text-gray-500 underline hover:text-gray-900">
             Clear the number on file
@@ -402,15 +401,5 @@ function FieldInput({ field, state, hasIdentifier }: { field: EditableField; sta
     );
   }
 
-  return (
-    <label className="flex flex-col gap-1.5 text-sm font-medium">
-      {label}
-      <input
-        name={field}
-        type={DATES.has(field) ? "date" : "text"}
-        defaultValue={state?.value ?? ""}
-        className={"field font-normal" + (DATES.has(field) ? " font-mono" : "")}
-      />
-    </label>
-  );
+  return <FieldControl def={def} value={state?.value ?? ""} badge={badge} note={state?.note} />;
 }

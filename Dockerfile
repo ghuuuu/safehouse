@@ -24,10 +24,12 @@ WORKDIR /app
 
 # The reader (D27). Apache-2.0 engine and models, no GPU, no Python, no second
 # process, and nothing resident: it is a program that starts, reads and exits.
-# `osd` is the orientation detector — what notices a page is upside down.
+# `osd` is the orientation detector — what notices a page is upside down;
+# `ind` reads Indonesian papers (KTP, KK, SIM), which `eng` turns to noise.
 RUN apk add --no-cache \
       tesseract-ocr \
       tesseract-ocr-data-eng \
+      tesseract-ocr-data-ind \
       tesseract-ocr-data-osd
 
 # The passport model, vendored rather than fetched: its source repository was

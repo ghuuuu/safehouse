@@ -39,7 +39,8 @@ import {
   scannedSize,
   sizeFor,
 } from "./paper.server";
-import { EDITABLE_FIELDS, findRecordView, saveExtraction, saveFields, sealedProposal, type EditableField } from "./record.server";
+import { readKind } from "./document-fields";
+import { findRecordView, isFieldKey, saveExtraction, saveFields, sealedProposal } from "./record.server";
 import { findFile, readFileContents } from "./download.server";
 import { getBlob, putBlob, storageKeyFor } from "./storage.server";
 import { fileDocument, fileVersion, UploadRefused } from "./upload.server";
@@ -73,7 +74,7 @@ export type IntakePage = {
 };
 
 /** One field as it stands: what the reader proposed or a person typed, and which. */
-export type FieldState = { value?: string; source: "person" | "pdf-text" | "mrz" | "page-text"; masked?: boolean; verified?: boolean };
+export type FieldState = { value?: string; source: "person" | "pdf-text" | "mrz" | "page-text"; masked?: boolean; verified?: boolean; note?: string };
 
 export type IntakeView = {
   id: string;
@@ -84,7 +85,8 @@ export type IntakeView = {
   recordId: string | null;
   /** The version current when a conversion was opened (D42). */
   baseDocumentId: string | null;
-  values: Partial<Record<EditableField, FieldState>>;
+  /** Keyed by column or `detail.<name>` (document-fields.ts). */
+  values: Partial<Record<string, FieldState>>;
   /** The reader's own sentence about how it read. Null before it has. */
   how: string | null;
   hasIdentifier: boolean;
@@ -447,16 +449,15 @@ export async function discardIntake(db: VaultTransaction, intakeId: string): Pro
 export async function saveDetails(
   db: VaultTransaction,
   intakeId: string,
-  details: { ownerId: string; category: string; title: string; values: Partial<Record<EditableField, string>> },
+  details: { ownerId: string; category: string; title: string; values: Partial<Record<string, string>> },
 ): Promise<void> {
   const intake = await loadIntake(db, intakeId);
   if (!intake) return;
   const values = { ...intake.values };
   let identifier: Buffer | null | undefined;
 
-  for (const field of EDITABLE_FIELDS) {
-    if (!(field in details.values)) continue;
-    const value = (details.values[field] ?? "").trim();
+  for (const field of Object.keys(details.values).filter(isFieldKey)) {
+    const value = (details.values[field] ?? "").trim().slice(0, 500);
     if (field === "identifier") {
       // Left blank with one already on file means "keep it": the form never
       // receives the number, so blank cannot mean anything else.
@@ -535,25 +536,28 @@ export async function saveRead(db: VaultTransaction, intakeId: string, reads: (R
 
   // The first page to propose a field wins within one read; a field a person
   // typed is never touched; anything the reader said before is replaced.
-  const fresh = new Map<EditableField, { value: string; source: FieldState["source"]; verified: boolean }>();
-  for (const p of reads.flatMap((r) => r?.proposals ?? [])) {
-    if ((EDITABLE_FIELDS as readonly string[]).includes(p.field) && !fresh.has(p.field as EditableField)) {
-      fresh.set(p.field as EditableField, p);
-    }
+  // Then what this kind of paper says, found by its labels in the text read
+  // (document-fields.ts): a KTP's NIK, a KK's number, a SIM's expiry.
+  const text = reads.map((r) => r?.text ?? "").join("\n");
+  const byKind = readKind(intake.title, text);
+  const fresh = new Map<string, { value: string; source: FieldState["source"]; verified: boolean; note?: string }>();
+  for (const p of [...reads.flatMap((r) => r?.proposals ?? []), ...byKind]) {
+    if (isFieldKey(p.field) && !fresh.has(p.field)) fresh.set(p.field, p);
   }
   for (const [field, p] of fresh) {
     if (values[field]?.source === "person") continue;
     if (field === "identifier") {
       identifier = sealIdentifier(p.value, intakeId);
-      values.identifier = { source: p.source, masked: true, verified: p.verified };
+      values.identifier = { source: p.source, masked: true, verified: p.verified, ...(p.note && !p.note.includes(p.value) ? { note: p.note } : {}) };
     } else {
-      values[field] = { value: p.value, source: p.source, verified: p.verified };
+      values[field] = { value: p.value, source: p.source, verified: p.verified, ...(p.note ? { note: p.note } : {}) };
     }
     proposed += 1;
   }
 
   // Each upload explains itself; a sentence said twice is said once.
   const sentences = reads.flatMap((r) => r?.how?.split(/(?<=\.)\s+/) ?? []).filter(Boolean);
+  if (byKind.length > 0) sentences.push(`Found ${byKind.length} of a ${intake.title}'s details by their labels; check each against the card.`);
   const how = [...new Set(sentences)].join(" ") || "The reader could not open these pages.";
   // The number itself went into identifier_sealed above; the copy in what the
   // reader proposed is sealed too, value and note, before it is stored (D35).
@@ -700,11 +704,10 @@ async function fileIntake(db: VaultTransaction, intake: IntakeView, bytes: Buffe
         bytes,
       });
 
-  const values: Partial<Record<EditableField, string>> = {};
-  for (const field of EDITABLE_FIELDS) {
-    if (field === "identifier") continue;
-    const value = intake.values[field]?.value;
-    if (value) values[field] = value;
+  const values: Partial<Record<string, string>> = {};
+  for (const [field, state] of Object.entries(intake.values)) {
+    if (field === "identifier" || !isFieldKey(field)) continue;
+    if (state?.value) values[field] = state.value;
   }
   if (intake.hasIdentifier) {
     const [{ sealed }] = [
@@ -789,7 +792,8 @@ export async function convertDocument(db: VaultTransaction, createdBy: string, d
   // What was on file comes along, as it stood: confirmed values as a person's,
   // the rest as the reader's.
   const d = view.document;
-  const was: Partial<Record<EditableField, string | null>> = {
+  const was: Partial<Record<string, string | null>> = {
+    ...d.details,
     document_date: d.documentDate,
     issued_on: d.issuedOn,
     expires_on: d.expiresOn,
@@ -798,7 +802,7 @@ export async function convertDocument(db: VaultTransaction, createdBy: string, d
     original_location_note: d.originalLocationNote,
   };
   const values: IntakeView["values"] = {};
-  for (const [field, value] of Object.entries(was) as [EditableField, string | null][]) {
+  for (const [field, value] of Object.entries(was)) {
     if (value) values[field] = { value, source: d.confirmedFields.includes(field) ? "person" : "page-text" };
   }
   let identifier: Buffer | null = null;

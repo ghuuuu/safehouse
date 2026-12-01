@@ -1607,6 +1607,37 @@ log, but lost the back button and the address bar for every search.
 
 ---
 
+## D45 — Each kind of paper has its own fields, read by its labels
+
+**Decided.**
+
+The "What is it?" list (`app/document-kinds.tsx`) names the papers an
+Indonesian household keeps, and `app/document-fields.ts` gives each one its
+fields: a KTP has NIK, address, RT/RW, agama and the rest; a KK its number and
+head of family; a SIM its golongan and expiry. A name typed freely keeps the
+generic fields.
+
+Fields that reminders or the masked number already depend on stay columns:
+dates, the issuer, and `identifier`, which holds each kind's main number (NIK,
+Nomor KK, NPWP...) sealed (D35). Everything else is a detail in
+`documents.details`, keyed by name, confirmed like any field. Every line on a
+card is recorded, religion included: the household asked for the card as it
+is, and the vault is theirs.
+
+The reader runs the page in Indonesian and English (`ind+eng`), then finds each
+field by the label the paper prints. Nothing found this way is trusted, except
+that a NIK carries a birth date and sex in its digits; when those agree with
+what was read beside them, all three are marked checked, and when they
+disagree, the screen says one is misread.
+
+**Consequences.**
+- A detail is not searchable by its own value yet, and not encrypted at rest
+  apart from the backups. Only the main number is sealed.
+- A paper's fields are matched by its name, so renaming a record to something
+  off the list shows the generic fields; the details stay stored.
+
+---
+
 ## Open decisions
 
 None. D9–D21 closed the list that stood here; D22 to D38 record what building

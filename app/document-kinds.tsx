@@ -94,10 +94,13 @@ export function TitleAndCategory({
   defaultTitle = "",
   defaultCategory = "",
   required = false,
+  onTitle,
 }: {
   defaultTitle?: string;
   defaultCategory?: string;
   required?: boolean;
+  /** The name as it is typed, so a form can show that kind's fields. */
+  onTitle?: (title: string) => void;
 }) {
   const [category, setCategory] = useState(defaultCategory);
 
@@ -114,6 +117,7 @@ export function TitleAndCategory({
           placeholder="Search: Passport, KTP, BPJS — or type your own"
           options={KIND_OPTIONS}
           onPick={(option) => setCategory(categoryFor(option.label) ?? category)}
+          onText={onTitle}
         />
       </div>
 

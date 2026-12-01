@@ -7,9 +7,11 @@ import { CategoryMark } from "../folder-tab";
 import { Icon } from "../icons";
 import { Masthead, Page } from "../masthead";
 import { readDocument } from "../ocr.server";
+import { fieldsFor, readKind, type FieldDef } from "../document-fields";
+import { FieldControl } from "../field-control";
 import {
-  EDITABLE_FIELDS,
   findRecordView,
+  isFieldKey,
   revealIdentifier,
   saveExtraction,
   saveFields,
@@ -100,7 +102,8 @@ export async function action({ request, params }: Route.ActionArgs) {
 
       const bytes = await readFileContents(row);
       const result = await readDocument(bytes, row.mime);
-      const saved = await saveProposals(db, params.documentId, result.proposals);
+      // Then what this kind of paper prints where (document-fields.ts).
+      const saved = await saveProposals(db, params.documentId, [...result.proposals, ...readKind(view!.title, result.text)]);
 
       if (result.terms) {
         await saveExtraction(db, params.documentId, result.terms);
@@ -118,11 +121,11 @@ export async function action({ request, params }: Route.ActionArgs) {
   }
 
   const values = Object.fromEntries(
-    EDITABLE_FIELDS.filter((field) => form.has(field)).map((field) => [
-      field,
-      String(form.get(field) ?? ""),
-    ]),
+    [...form.keys()].filter(isFieldKey).map((field) => [field, String(form.get(field) ?? "")]),
   );
+  // The number box is always empty (the number is never sent here), so empty
+  // means "leave it", not "clear it".
+  if (!values.identifier?.trim()) delete values.identifier;
 
   const changed = await withVault(request, (db) => saveFields(db, params.documentId, values));
   if (!changed) return { error: "You can read this document but not change it." };
@@ -131,16 +134,7 @@ export async function action({ request, params }: Route.ActionArgs) {
   return redirect(`/record/${params.documentId}?saved`);
 }
 
-const LABELS: Record<string, string> = {
-  document_date: "Dated",
-  issued_on: "Issued",
-  expires_on: "Expires",
-  issuer_country: "Issued by",
-  place_of_issue: "Place of issue",
-  original_location_note: "The original is kept",
-};
-
-const DATES = new Set(["document_date", "issued_on", "expires_on"]);
+const isDate = (def: FieldDef) => def.type === "date";
 
 export default function RecordScreen({ loaderData, actionData }: Route.ComponentProps) {
   const { view, canEdit, editing, saved } = loaderData;
@@ -155,7 +149,12 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
   const facts = extraction.facts ?? [];
   const signposts = extraction.signposts ?? [];
 
+  // This kind's fields (document-fields.ts); the number is drawn on its own.
+  const defs = fieldsFor(view.title);
+  const shown = defs.filter((def) => def.key !== "identifier");
+  const numberDef = defs.find((def) => def.key === "identifier");
   const values: Record<string, string | null> = {
+    ...view.document.details,
     document_date: view.document.documentDate,
     issued_on: view.document.issuedOn,
     expires_on: view.document.expiresOn,
@@ -163,7 +162,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
     place_of_issue: view.document.placeOfIssue,
     original_location_note: view.document.originalLocationNote,
   };
-  const unconfirmed = Object.keys(LABELS).filter(
+  const unconfirmed = shown.map((def) => def.key).filter(
     (field) => values[field] && !view.document.confirmedFields.includes(field),
   );
   const current = view.versions.find((version) => version.isCurrent);
@@ -211,6 +210,8 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
 
           {editing ? (
             <EditDetails
+              defs={shown}
+              numberDef={numberDef}
               values={values}
               confirmed={view.document.confirmedFields}
               cancel={here}
@@ -233,15 +234,16 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
               ) : null}
 
               <dl className="text-sm">
-                {Object.entries(LABELS).filter(([field]) => values[field]).map(([field, label]) => {
+                {shown.filter((def) => values[def.key]).map((def) => {
+                  const field = def.key;
                   const value = values[field];
                   return (
                     <div key={field} className="flex flex-col gap-1 border-b border-gray-200 px-4 py-3 md:px-5">
-                      <dt className="index text-gray-500">{label}</dt>
+                      <dt className="index text-gray-500">{def.label}</dt>
                       <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         {value ? (
-                          <span className={DATES.has(field) ? "font-mono font-medium" : "font-medium"}>
-                            {DATES.has(field) ? longDate(value) : value}
+                          <span className={isDate(def) ? "font-mono font-medium" : "font-medium"}>
+                            {isDate(def) ? longDate(value) : value}
                           </span>
                         ) : (
                           <span className="text-gray-500">Not recorded</span>
@@ -256,19 +258,21 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
                     </div>
                   );
                 })}
-                <div className="flex flex-col gap-1 border-b border-gray-200 px-4 py-3 md:px-5">
-                  <dt className="index text-gray-500">Number</dt>
-                  <dd>
-                    <MaskedNumber hasIdentifier={view.document.hasIdentifier} />
-                  </dd>
-                </div>
-                {Object.entries(LABELS).some(([field]) => !values[field]) ? (
+                {numberDef || view.document.hasIdentifier ? (
+                  <div className="flex flex-col gap-1 border-b border-gray-200 px-4 py-3 md:px-5">
+                    <dt className="index text-gray-500">{numberDef?.label ?? "Number"}</dt>
+                    <dd>
+                      <MaskedNumber hasIdentifier={view.document.hasIdentifier} />
+                    </dd>
+                  </div>
+                ) : null}
+                {shown.some((def) => !values[def.key]) ? (
                   <div className="flex flex-col gap-1 px-4 py-3 md:px-5">
                     <dt className="index text-gray-500">Not recorded</dt>
                     <dd className="text-gray-600">
-                      {Object.entries(LABELS)
-                        .filter(([field]) => !values[field])
-                        .map(([, label]) => label.toLowerCase())
+                      {shown
+                        .filter((def) => !values[def.key])
+                        .map((def) => def.label)
                         .join(", ")}
                     </dd>
                   </div>
@@ -429,6 +433,8 @@ function MaskedNumber({ hasIdentifier }: { hasIdentifier: boolean }) {
 }
 
 function EditDetails({
+  defs,
+  numberDef,
   values,
   confirmed,
   cancel,
@@ -436,6 +442,8 @@ function EditDetails({
   message,
   error,
 }: {
+  defs: FieldDef[];
+  numberDef?: FieldDef;
   values: Record<string, string | null>;
   confirmed: string[];
   cancel: string;
@@ -457,22 +465,22 @@ function EditDetails({
         Saving confirms every detail left filled in. Clear anything that is wrong rather than leave it.
       </p>
 
-      {Object.entries(LABELS).map(([field, label]) => (
-        <label key={field} className="flex flex-col gap-1 text-sm font-medium">
-          <span className="flex items-center gap-2">
-            {label}
-            {values[field] && !confirmed.includes(field) ? (
-              <em className="stamp stamp-soon not-italic">unconfirmed</em>
-            ) : null}
-          </span>
-          <input
-            name={field}
-            type={DATES.has(field) ? "date" : "text"}
-            defaultValue={values[field] ?? ""}
-            className={"field font-normal" + (DATES.has(field) ? " font-mono" : "")}
-          />
-        </label>
+      {defs.map((def) => (
+        <FieldControl
+          key={def.key}
+          def={def}
+          value={values[def.key] ?? ""}
+          badge={values[def.key] && !confirmed.includes(def.key) ? <em className="stamp stamp-soon not-italic">unconfirmed</em> : null}
+        />
       ))}
+
+      {numberDef ? (
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          {numberDef.label}
+          {/* Never filled in: the number is not sent to this page. Typing replaces it. */}
+          <input name="identifier" autoComplete="off" spellCheck={false} placeholder="Type to replace the number on file" className="field font-mono font-normal" />
+        </label>
+      ) : null}
 
       {message ? <p role="status" className="text-sm text-gray-500">{message}</p> : null}
       {error ? <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p> : null}

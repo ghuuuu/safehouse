@@ -213,9 +213,35 @@ describe("saving what a person typed", () => {
     expect(view?.document.confirmedFields).not.toContain("place_of_issue");
   });
 
+  test("a kind's own details are kept, confirmed, and cleared like any field", async () => {
+    const [before] = await owner()`select details, confirmed_fields from documents where id = ${DOCUMENT.mayaPassport}`;
+    await asUser(USER.maya, (db) =>
+      saveFields(db, DOCUMENT.mayaPassport, { "detail.alamat": "Jl. Fiktif 1", "detail.agama": "KATOLIK", place_of_issue: "" }),
+    );
+    const saved = await asUser(USER.maya, (db) => findRecordView(db, DOCUMENT.mayaPassport));
+    expect(saved?.document.details).toMatchObject({ "detail.alamat": "Jl. Fiktif 1", "detail.agama": "KATOLIK" });
+    expect(saved?.document.confirmedFields).toEqual(expect.arrayContaining(["detail.alamat", "detail.agama"]));
+
+    // Only what was given changes: the address emptied, the religion kept.
+    await asUser(USER.maya, (db) => saveFields(db, DOCUMENT.mayaPassport, { "detail.alamat": "" }));
+    const after = await asUser(USER.maya, (db) => findRecordView(db, DOCUMENT.mayaPassport));
+    expect(after?.document.details["detail.agama"]).toBe("KATOLIK");
+    expect(after?.document.details).not.toHaveProperty("detail.alamat");
+    expect(after?.document.confirmedFields).not.toContain("detail.alamat");
+
+    await owner()`update documents set details = ${before.details}, confirmed_fields = ${before.confirmed_fields} where id = ${DOCUMENT.mayaPassport}`;
+  });
+
+  test("a detail key that is not one is ignored, not written", async () => {
+    const changed = await asUser(USER.maya, (db) =>
+      saveFields(db, DOCUMENT.mayaPassport, { "detail.x'); drop table documents; --": "no", "expires_on; --": "no" }),
+    );
+    expect(changed).toBe(false);
+  });
+
   test("somebody who cannot see the document changes nothing", async () => {
     await asUser(USER.sam, (db) =>
-      saveFields(db, DOCUMENT.mayaPassport, { place_of_issue: "Elsewhere" }),
+      saveFields(db, DOCUMENT.mayaPassport, { place_of_issue: "Elsewhere", "detail.alamat": "Elsewhere" }),
     );
 
     const [row] = await owner()`

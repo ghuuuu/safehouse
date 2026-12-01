@@ -22,6 +22,7 @@ export function Combobox({
   free = false,
   placeholder,
   onPick,
+  onText,
   label,
 }: {
   name: string;
@@ -32,6 +33,8 @@ export function Combobox({
   free?: boolean;
   placeholder?: string;
   onPick?: (option: ComboOption) => void;
+  /** Every change of the text, typed or picked. */
+  onText?: (text: string) => void;
   label: string;
 }) {
   const id = useId();
@@ -58,6 +61,7 @@ export function Combobox({
     if (!free) setValue(option.value);
     setOpen(false);
     onPick?.(option);
+    onText?.(option.label);
   };
 
   return (
@@ -81,6 +85,7 @@ export function Combobox({
         value={text}
         onChange={(e) => {
           setText(e.target.value);
+          onText?.(e.target.value);
           if (!free) setValue("");
           setOpen(true);
           setActive(0);

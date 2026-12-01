@@ -373,7 +373,7 @@ async function tesseract(
   if (options.model) {
     args.push("--tessdata-dir", EXTRA_TESSDATA, "-l", options.model);
   } else {
-    args.push("-l", "eng");
+    args.push("-l", await pageLanguages());
   }
 
   if (options.whitelist) {
@@ -393,11 +393,26 @@ async function tesseract(
 export async function textLayer(image: Buffer): Promise<Buffer | null> {
   if (!(await readerAvailable())) return null;
   try {
-    return await piped(image, ["-l", "eng", "--psm", "3", "-c", "textonly_pdf=1", "pdf"]);
+    return await piped(image, ["-l", await pageLanguages(), "--psm", "3", "-c", "textonly_pdf=1", "pdf"]);
   } catch {
     // Not logged: the error could quote the page.
     return null;
   }
+}
+
+let languages: Promise<string> | undefined;
+
+/**
+ * Indonesian first, then English, when the Indonesian model is installed: the
+ * household's papers say NIK, Berlaku Hingga and Tempat/Tgl Lahir, which the
+ * English model reads as noise. English alone where it is not (a laptop, an
+ * older image), rather than failing. Asked once per process.
+ */
+export function pageLanguages(): Promise<string> {
+  languages ??= run("tesseract", ["--list-langs"], { timeout: 5_000 })
+    .then(({ stdout, stderr }) => (/^ind$/m.test(`${stdout}\n${stderr}`) ? "ind+eng" : "eng"))
+    .catch(() => "eng");
+  return languages;
 }
 
 /** Whether the engine is installed at all. False on a developer's laptop. */

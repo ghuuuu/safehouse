@@ -101,7 +101,8 @@ graphify-out/
 # React Router build output
 /.react-router/
 
-# The models live here, but the passport one is vendored by hand and is
-# large enough to be worth keeping out of git until it is actually needed.
+# The models live here. The passport one (11 MB, BSD-3-Clause) is vendored
+# and committed now that passports are read; anything else stays out.
 # See tessdata/README.md.
 tessdata/*.traineddata
+!tessdata/mrz.traineddata
