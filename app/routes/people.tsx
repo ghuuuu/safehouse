@@ -114,7 +114,15 @@ export async function action({ request }: Route.ActionArgs) {
       return result;
     });
 
-    return added.ok ? { added: true as const } : { error: added.problem };
+    // The name is the one just typed, said back so the person can see what
+    // happened; the id only keys a fresh, empty form for the next one.
+    return added.ok
+      ? {
+          added: true as const,
+          addedName: `${String(form.get("givenName") ?? "").trim()} ${String(form.get("familyName") ?? "").trim()}`,
+          addedId: added.ownerId,
+        }
+      : { error: added.problem };
   } catch (error) {
     // A refusal reads as a database error. Saying more than this would describe
     // a rule to somebody the rule exists to stop.
@@ -395,16 +403,30 @@ function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["l
   const navigation = useNavigation();
   const saving = navigation.state === "submitting";
   const field = "field w-auto";
+  const added = actionData && "added" in actionData ? actionData : null;
 
   return (
     <section aria-labelledby="add-somebody" className="sheet flex flex-col gap-5 p-5 md:p-6">
-      <h2 id="add-somebody" className="text-2xl font-semibold tracking-[-0.02em]">Add somebody</h2>
+      {added ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--accent)] bg-[var(--accent-tint)] p-4">
+          <p className="text-sm">
+            <strong className="font-semibold">{added.addedName}</strong> is in the household.
+          </p>
+          <Link to="/tree" className="text-sm underline">See the family tree</Link>
+        </div>
+      ) : null}
 
-      <Form method="post" className="flex flex-col gap-5">
+      <h2 id="add-somebody" className="text-2xl font-semibold tracking-[-0.02em]">
+        {added ? "Add another member" : "Add somebody"}
+      </h2>
+
+      {/* Keyed by who was just added, so a success gives a fresh, empty form. */}
+      <Form key={added?.addedId ?? "first"} method="post" className="flex flex-col gap-5">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Given name
-            <input className="field font-normal" name="givenName" autoComplete="off" required />
+            {/* Focused only after a success, to start the next one. */}
+            <input className="field font-normal" name="givenName" autoComplete="off" required autoFocus={Boolean(added)} />
           </label>
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Family name
@@ -485,12 +507,6 @@ function AddSomebody({ anchors, actionData }: { anchors: Route.ComponentProps["l
 
         {actionData && !("ownerId" in actionData) && "error" in actionData && actionData.error ? (
           <p role="alert" className="text-sm text-red-700 dark:text-red-400">{actionData.error}</p>
-        ) : null}
-
-        {actionData && "added" in actionData ? (
-          <p className="max-w-prose text-sm text-gray-600">
-            Added. They are on the <Link to="/people" className="underline">roster</Link> and the tree; add the next one here.
-          </p>
         ) : null}
 
         <div className="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4">
