@@ -557,5 +557,6 @@ export async function insertFixture(sql: Sql, provider: KeyProvider): Promise<vo
       (${USER.priya}, 'emergency.activated', 'user', ${USER.medic}, null)
   `;
 
-  await sql`insert into settings (id) values (1)`;
+  // No settings row here: migration 0020 makes it, as it does for a real
+  // vault. The fixture used to, which hid that a fresh install had none.
 }

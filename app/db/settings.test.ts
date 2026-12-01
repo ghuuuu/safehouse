@@ -26,6 +26,13 @@ type Sql = Parameters<Parameters<typeof asUserRollingBack>[1]>[0];
 const set = (column: string, value: number) => (sql: Sql) =>
   sql.unsafe(`update settings set ${column} = ${value} where id = 1 returning ${column}`);
 
+test("a vault has its settings row from the migrations alone, not from a seed", async () => {
+  // The fixture inserts none. Without the row, every settings write and the
+  // "I have a copy of the key" button update nothing and say nothing.
+  const rows = await owner()`select id, emergency_window_hours, expiry_reminder_lead_days, auto_lock_minutes from settings`;
+  expect(rows).toEqual([{ id: 1, emergency_window_hours: 24, expiry_reminder_lead_days: 60, auto_lock_minutes: 15 }]);
+});
+
 describe("the administrator", () => {
   test.each([
     ["expiry_reminder_lead_days", 30],
