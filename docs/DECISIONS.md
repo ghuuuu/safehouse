@@ -1761,3 +1761,33 @@ every other field before anything is filed, and the draft says when its kind
 was recognised from its text. The file name is still never sent or stored:
 it is read in the browser only. Owner and kind are now search boxes, the same
 as File one.
+
+## D51 — A passport reads as a passport
+
+**Decided by the owner, 2026-12-02**, after a passport filled nothing at all.
+Three causes, measured on a made-up passport printed in OCR-B and read by the
+production image:
+
+- One stray character in the strip (`91O06248` for `9106248`) made a line 45
+  long, and the parser refused the strip whole. The reader now also tries the
+  strip with one character taken out or one filler put back, line by line,
+  and lets the library correct letters in digit positions. Only a version
+  whose check digits all agree is accepted, so a repair cannot invent a
+  different valid passport.
+- A photo with a table under the passport has its strip above the bottom
+  third. Once a band shows a strip's `<<`, the lower half and two higher
+  windows are read too; a KTP, which has none, costs no more than before.
+- With a strip found, the page was never read, and the strip gave only the
+  number, the expiry and the country. Now the strip also offers the birth
+  date (its own check digit, so verified), and the name, sex and nationality,
+  unverified with a note. This reverses D27's "never the name": whose the
+  document is is chosen by a person before reading; the printed name is a
+  detail like a KTP's Nama. The page gives issue date, issuing office and
+  place of birth; its three dates, printed in columns no read can pair with
+  their labels, are placed by order (born, issued, expiring) and say so.
+
+Also: dates with month names and in words (an Akta's "empat Februari tahun
+seribu ..."), an Akta kelahiran's sentence, a SIM's and an NPWP card's own
+labels, and a draft whose kind is changed is read again for the new kind's
+fields. `scripts/try-reader.ts` shows what the reader proposes for a file;
+fictional papers only.

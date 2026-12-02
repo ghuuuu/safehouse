@@ -26,6 +26,8 @@ export type FieldDef = {
   read?: RegExp;
   /** The value is a number of exactly these many digits once misread letters are fixed. */
   digits?: number[];
+  /** Taken out of what `read` found: the date printed in the same row as a place, say. */
+  strip?: RegExp;
 };
 
 export const DETAIL = "detail.";
@@ -36,6 +38,10 @@ const SEP = "[\\s:;=\\-–—]*";
 const line = (label: string) => new RegExp(`${label}${SEP}([^\\n]+)`, "i");
 const DATE = "(\\d{1,2}\\s*[-./]\\s*\\d{1,2}\\s*[-./]\\s*\\d{4})";
 const dateAfter = (label: string) => new RegExp(`${label}\\s*[:;=]?\\s*${DATE}`, "i");
+/** The value on the line under its label, as a passport prints them. */
+const below = (label: string) => new RegExp(`(?:${label})[^\\n]*\\n\\s*([^\\n]+)`, "i");
+/** A date with a month name: `15 MEI 2021`, `24 JUN 1991`. */
+const NAMED_DATE = /\b\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{4}\b/g;
 
 const core = {
   dated: { key: "document_date", label: "Dated", type: "date" },
@@ -53,10 +59,12 @@ const d = (name: string, label: string, more: Omit<FieldDef, "key" | "label"> = 
 /** Shared pieces of Indonesian identity papers. */
 const id = {
   nama: d("nama", "Nama", { read: line("Nama") }),
-  tempatLahir: d("tempat_lahir", "Tempat lahir", { read: new RegExp(`Tempat\\s*\\/?\\s*T[gq][l1i|]\\.?\\s*Lahir${SEP}([^,\\n]+?)[\\s,.]*\\d{1,2}\\s*[-./]`, "i") }),
+  // "Tempat/Tgl Lahir" on a KTP, "Tempat & Tgl. Lahir" on a SIM.
+  tempatLahir: d("tempat_lahir", "Tempat lahir", { read: new RegExp(`Tempat\\s*(?:\\/|&|dan)?\\s*T[gq][l1i|]\\.?\\s*Lahir${SEP}([^,\\n]+?)[\\s,.]*\\d{1,2}\\s*[-./]`, "i") }),
   tanggalLahir: d("tanggal_lahir", "Tanggal lahir", { type: "date", read: new RegExp(`Lahir[^\\n]*?${DATE}`, "i") }),
   jenisKelamin: d("jenis_kelamin", "Jenis kelamin", { options: ["LAKI-LAKI", "PEREMPUAN"], read: /Jenis\s*Kelamin[^\n]*?(LAKI[\s-]*LAKI|PEREMPUAN)/i }),
-  golDarah: d("golongan_darah", "Golongan darah", { options: ["A", "B", "AB", "O", "-"], read: /Gol\.?\s*Darah\s*[:;=]?\s*(AB|A|B|O|-)\b/i }),
+  // "Gol. Darah : O" on a KTP; "Gol. Darah - Jenis Kelamin : O - PEREMPUAN" on a SIM.
+  golDarah: d("golongan_darah", "Golongan darah", { options: ["A", "B", "AB", "O", "-"], read: /Gol\.?\s*Darah\s*(?:-\s*Jenis\s*Kelamin\s*)?[:;=]?\s*(AB|A|B|O|-(?=\s*$))(?=[\s,]|$)/im }),
   alamat: d("alamat", "Alamat", { read: line("Alamat") }),
   rtRw: d("rt_rw", "RT/RW", { read: /RT\s*\/?\s*RW[^\n\d]*(\d{1,3}\s*\/\s*\d{1,3})/i }),
   kelDesa: d("kel_desa", "Kelurahan/Desa", { read: /(?:Kel\s*\/?\s*Desa|Desa\s*\/?\s*Kelurahan)\s*[:;=]?\s*([^\n]+)/i }),
@@ -75,18 +83,32 @@ const id = {
 const NIK = number("NIK", /N[I1l|]K\s*[:;=]?\s*([0-9OoIlSB| ]{16,22})/, [16]);
 const berlaku = (label = "Berlaku sampai") => as(core.expires, label, dateAfter("Berlaku\\s*(?:s\\.?\\s*\\/?\\s*d\\.?|sampai|hingga)"));
 
+/**
+ * Most of a passport comes from its strip (ocr.server.ts), checked by its own
+ * digits; these read the page, for what the strip lacks (issue date, issuing
+ * office, place of birth) and for when the strip cannot be read. The three
+ * dates are placed by order in `readKind`.
+ */
 const PASSPORT: FieldDef[] = [
-  number("Passport number"),
+  number("Passport number", /(?:Passport\s*No|No\.?\s*Pas+p?or)[^\n]*\n[^\n]*?\b([A-Z]{1,2}\s?\d{6,8})\b/i),
+  d("nama", "Full name", { read: below("Full\\s*Name|Nama\\s*Lengkap") }),
+  d("tanggal_lahir", "Date of birth", { type: "date" }),
+  d("tempat_lahir", "Place of birth", { read: below("Place\\s*(?:of\\s*)?Birth|Tempat\\s*Lahir"), strip: NAMED_DATE }),
+  d("jenis_kelamin", "Sex", { options: ["LAKI-LAKI", "PEREMPUAN"], read: /(?:\bSex\b|Jenis\s*Kelamin)[^\n]*\n[^\n]*?\b([LP]\s*[/I1l|]\s*[MF])\b/i }),
+  d("kewarganegaraan", "Nationality", { read: below("Nationality|Kewarganegaraan"), strip: /\s+[LP]\s*[/I1l|]\s*[MF]\b.*$/ }),
   core.issued,
   core.expires,
   as(core.issuedBy, "Issuing country"),
-  as(core.place, "Issuing office"),
+  // The register number shares the row: anything with a digit in it is not the office.
+  { ...core.place, label: "Issuing office", read: below("Issuing\\s*Office|Kantor\\s*yang\\s*Mengeluarkan"), strip: /\S*\d\S*/g },
 ];
 
 const NPWP_FIELDS = (holder: string): FieldDef[] => [
   number("NPWP", /NPWP\s*[:;=]?\s*([0-9OoIlSB|.\- ]{15,24})/, [15, 16]),
-  d("nama", holder, { read: line("Nama") }),
-  id.alamat,
+  // A card prints the name unlabelled, under the number.
+  d("nama", holder, { read: /(?:Nama\s*[:;=]\s*|NPWP\s*[:;=]?\s*[0-9OoIlSB|.\- ]{15,24}\s*\n\s*)([^\n]+)/i }),
+  // And the address unlabelled, under the NIK.
+  d("alamat", "Alamat", { read: /(?:Alamat\s*[:;=]?\s*|NIK\s*[:;=]?\s*[0-9 ]{16,20}\s*\n\s*)([^\n]+)/i }),
   d("kpp", "KPP", { read: /(KPP\s+[^\n]+)/i }),
   as(core.issued, "Tanggal terdaftar", dateAfter("Terdaftar")),
 ];
@@ -140,13 +162,16 @@ export const KIND_FIELDS: Record<string, FieldDef[]> = {
     d("kode_pos", "Kode pos", { read: /Kode\s*Pos\s*[:;=]?\s*(\d{5})/i }),
     as(core.issued, "Dikeluarkan tanggal", dateAfter("Dikeluarkan\\s*Tanggal")),
   ],
+  // A sentence, not a form: "Berdasarkan Akta Kelahiran Nomor ... bahwa di SURABAYA
+  // pada tanggal empat Februari tahun seribu ... telah lahir BUDI, anak ke satu
+  // laki-laki dari ayah ... dan ibu ...". Read across line breaks.
   "Akta kelahiran": [
-    number("Nomor akta"),
-    d("nama", "Nama"),
-    id.tempatLahir,
-    id.tanggalLahir,
-    d("nama_ayah", "Nama ayah"),
-    d("nama_ibu", "Nama ibu"),
+    number("Nomor akta", /Nomor\s*[:;.]?\s*([0-9A-Z][0-9A-Z./-]{6,})/i),
+    d("nama", "Nama", { read: /telah\s+lahir\s*[:;]?\s*([A-Z][^\n,]+?)(?=\s*,|\s+anak\b|\s*$)/im }),
+    d("tempat_lahir", "Tempat lahir", { read: /bahwa\s+di\s+([^\n,]+?)\s+pada\s+tanggal/i }),
+    d("tanggal_lahir", "Tanggal lahir", { type: "date", read: /pada\s+tanggal\s+([\s\S]{3,60}?\s+tahun\s+[a-z\s]+?)(?=\s+telah\b|\s*[,.]|$)/i }),
+    d("nama_ayah", "Nama ayah", { read: /dari\s+(?:suami[\s-]*ist?e?ri|ayah)\s*[:;]?\s*([^\n,]+?)\s+dan\s+/i }),
+    d("nama_ibu", "Nama ibu", { read: /dari\s+(?:suami[\s-]*ist?e?ri|ayah)\s*[:;]?\s*[^\n,]+?\s+dan\s+(?:ibu|ist?e?ri)?\s*[:;]?\s*([^\n,.]+)/i }),
     as(core.issuedBy, "Diterbitkan oleh"),
     as(core.place, "Diterbitkan di"),
     as(core.issued, "Tanggal terbit"),
@@ -178,13 +203,19 @@ export const KIND_FIELDS: Record<string, FieldDef[]> = {
   ],
   SIM: [
     number("Nomor SIM", /(?:No\.?\s*SIM\s*[:;=]?\s*)?\b(\d{4}[\s-]?\d{4}[\s-]?\d{4,6})\b/i, [12, 13, 14]),
-    d("golongan", "Golongan", { options: ["A", "A Umum", "B1", "B1 Umum", "B2", "B2 Umum", "C", "CI", "CII", "D", "DI"] }),
+    d("golongan", "Golongan", {
+      options: ["A", "A Umum", "B1", "B1 Umum", "B2", "B2 Umum", "C", "CI", "CII", "D", "DI"],
+      read: /\bSIM\s+(A\s+Umum|B[1I]\s+Umum|B2\s+Umum|B[1I]I?|B2|A|CII|CI|C|DI|D)\b/i,
+    }),
     id.nama,
     id.tempatLahir,
     id.tanggalLahir,
+    id.golDarah,
+    id.jenisKelamin,
     id.alamat,
+    id.pekerjaan,
     berlaku(),
-    as(core.place, "Diterbitkan di (Polres)"),
+    as(core.place, "Diterbitkan di (Polres)", line("Diterbitkan\\s*Oleh")),
     as(core.issued, "Tanggal terbit"),
   ],
   NPWP: NPWP_FIELDS("Nama"),
@@ -320,11 +351,57 @@ export function fixDigits(raw: string): string {
   return raw.replace(/[Oo]/g, "0").replace(/[Il|]/g, "1").replace(/S/g, "5").replace(/B/g, "8").replace(/\D/g, "");
 }
 
-/** `17-08-1990` (day first, as Indonesian papers print it) to `1990-08-17`, or null. */
+/** Month names as Indonesian and English papers print them, by their first three letters. */
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, peb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, agt: 8, aug: 8,
+  sep: 9, okt: 10, oct: 10, nov: 11, nop: 11, des: 12, dec: 12,
+};
+
+/** Indonesian number words, as an Akta writes a date: "empat", "seribu sembilan ratus sembilan puluh". */
+export function wordsToNumber(raw: string): number | null {
+  const units: Record<string, number> = { satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9 };
+  let total = 0;
+  let current = 0;
+  let any = false;
+  for (const word of raw.toLowerCase().replace(/-/g, " ").split(/\s+/).filter(Boolean)) {
+    any = true;
+    if (word in units) current += units[word];
+    else if (word === "sepuluh") current += 10;
+    else if (word === "sebelas") current += 11;
+    else if (word === "seratus") current += 100;
+    else if (word === "seribu") total += 1000;
+    else if (word === "belas") current += 10;
+    else if (word === "puluh") current = (current % 10) * 10 + current - (current % 10);
+    else if (word === "ratus") current = (current % 100) * 100 + current - (current % 100);
+    else if (word === "ribu") {
+      total += current * 1000;
+      current = 0;
+    } else return null;
+  }
+  return any ? total + current : null;
+}
+
+/**
+ * A date as an Indonesian paper prints it, to `YYYY-MM-DD`, or null: day
+ * first in figures (`17-08-1990`), with a month name (`15 MEI 2021`,
+ * `24 JUN 1991`), or in words as an Akta does (`empat Februari tahun seribu
+ * sembilan ratus sembilan puluh`). Only a day the calendar has.
+ */
 export function indonesianDate(raw: string): string | null {
-  const m = /^(\d{1,2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{4})$/.exec(raw.trim());
-  if (!m) return null;
-  const [day, month, year] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const text = raw.trim();
+  const figures = /^(\d{1,2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{4})$/.exec(text);
+  const named = /^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})$/.exec(text);
+  const words = /^(.+?)\s+([A-Za-z]{3,9})\s+tahun\s+(.+)$/i.exec(text);
+  let parts: [number, number, number] | null = null;
+  if (figures) parts = [Number(figures[1]), Number(figures[2]), Number(figures[3])];
+  else if (named && MONTHS[named[2].slice(0, 3).toLowerCase()]) parts = [Number(named[1]), MONTHS[named[2].slice(0, 3).toLowerCase()], Number(named[3])];
+  else if (words && MONTHS[words[2].slice(0, 3).toLowerCase()]) {
+    const day = /^\d+$/.test(words[1]) ? Number(words[1]) : wordsToNumber(words[1]);
+    const year = /^\d{4}$/.test(words[3].trim()) ? Number(words[3]) : wordsToNumber(words[3]);
+    if (day && year) parts = [day, MONTHS[words[2].slice(0, 3).toLowerCase()], year];
+  }
+  if (!parts) return null;
+  const [day, month, year] = parts;
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
@@ -368,7 +445,10 @@ export function readKind(title: string | null | undefined, text: string, today =
     if (!field.read) continue;
     const match = field.read.exec(text);
     if (!match?.[1]) continue;
-    let value = tidy(match[1]);
+    // A date written in words can run over a line break; nothing else may.
+    // A lone "-" is a value (a KTP's blood type left blank), not a leading dash to tidy off.
+    let value = field.type === "date" ? match[1].replace(/\s+/g, " ").trim() : match[1].trim() === "-" ? "-" : tidy(match[1]);
+    if (field.strip) value = value.replace(field.strip, " ").replace(/\s+/g, " ").trim();
 
     if (field.digits) {
       const digits = fixDigits(match[1]);
@@ -379,11 +459,30 @@ export function readKind(title: string | null | undefined, text: string, today =
       if (!date) continue;
       value = date;
     } else if (field.options) {
-      const want = value.toUpperCase().replace(/\s+/g, " ").replace(/LAKI ?- ?LAKI|LAKI LAKI/, "LAKI-LAKI");
+      const want = value
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .replace(/LAKI ?- ?LAKI|LAKI LAKI/, "LAKI-LAKI")
+        // A passport prints sex as L/M or P/F.
+        .replace(/^L ?[/I1L|] ?M$/, "LAKI-LAKI")
+        .replace(/^P ?[/I1L|] ?F$/, "PEREMPUAN");
       const known = field.options.find((o) => o.toUpperCase() === want);
       if (known) value = known;
     }
     if (value) out.set(field.key, { field: field.key, value, source: "page-text", verified: false });
+  }
+
+  // A passport's page prints three dates in columns that a read cannot pair
+  // with their labels. Their order can: born first, issued, then expiring.
+  if ((title ?? "").trim().toLowerCase() === "passport") {
+    const dates = [...new Set([...text.matchAll(NAMED_DATE)].map((m) => indonesianDate(m[0])).filter((v): v is string => Boolean(v)))].sort();
+    if (dates.length >= 3) {
+      const note = "Placed by order on the page: the earliest date as the birth, the latest as the expiry. Check them.";
+      const put = (field: string, value: string) => out.has(field) || out.set(field, { field, value, source: "page-text", verified: false, note });
+      put("detail.tanggal_lahir", dates[0]);
+      put("issued_on", dates[dates.length - 2]);
+      put("expires_on", dates[dates.length - 1]);
+    }
   }
 
   // The NIK carries its own check: a birth date and a sex.

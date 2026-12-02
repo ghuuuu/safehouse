@@ -76,9 +76,16 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   try {
     switch (intent) {
-      case "details":
+      case "details": {
+        const before = await withVault(request, (db) => loadIntake(db, id));
         await saveDetailsFrom(request, id, form);
+        // A new kind has fields the last read was not looking for: read again.
+        if (before && (before.title ?? "") !== String(form.get("title") ?? "").trim()) {
+          const { proposed } = await readInto(request, id);
+          return { saved: proposed ? `Saved, and read again as the new kind: ${proposed} detail${proposed === 1 ? "" : "s"} proposed.` : "Saved." };
+        }
         return { saved: "Saved." };
+      }
       case "size":
         await withVault(request, (db) =>
           setPage(db, pageId, { size: parseSize(String(form.get("size")), String(form.get("w")), String(form.get("h"))) }),

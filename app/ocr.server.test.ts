@@ -9,7 +9,36 @@
 
 import { describe, expect, test } from "vitest";
 
-import { normaliseDate, proposalsFromMrz, proposalsFromText } from "./ocr.server";
+import { parse } from "mrz";
+
+import { normaliseDate, proposalsFromMrz, proposalsFromText, stripVariants } from "./ocr.server";
+
+describe("a strip read with one character too many or too few", () => {
+  // A made-up passport. Tesseract read "9106248" as "91O06248": one letter
+  // too many, a 45-long line, and the whole strip was thrown away.
+  const NAME = "P<IDNCONTOH<<SITI<RAHAYU<<<<<<<<<<<<<<<<<<<<";
+  const LINE = "X1234567<7IDN9106248F3105157<<<<<<<<<<<<<<00";
+  const firstValid = (lines: string[]) => stripVariants(lines).map((s) => parse(s, { autocorrect: true })).find((r) => r.valid);
+
+  test("one stray letter is taken out, and the check digits say which", () => {
+    expect(firstValid([NAME, "X1234567<7IDN91O06248F3105157<<<<<<<<<<<<<<00"])?.fields.birthDate).toBe("910624");
+  });
+
+  test("one lost filler is put back", () => {
+    expect(firstValid([NAME, LINE.replace("<<<<<<<<<<<<<<00", "<<<<<<<<<<<<<00")])?.fields.documentNumber).toBe("X1234567");
+  });
+
+  test("a name line read long or short at its fillers still fits", () => {
+    expect(firstValid([NAME + "<<", LINE])?.valid).toBe(true);
+    expect(firstValid([NAME.slice(0, 40), LINE])?.valid).toBe(true);
+  });
+
+  test("a misread digit is not repaired into a different, valid passport", () => {
+    // 9 for 8 in the birth date's check digit: every single removal or insertion
+    // still fails a check, so nothing is offered.
+    expect(firstValid([NAME, LINE.replace("9106248", "9106249")])).toBeUndefined();
+  });
+});
 
 /** A fictional strip, in the shape a TD3 passport carries. */
 const FIELDS = {
@@ -40,17 +69,25 @@ describe("what a passport strip offers", () => {
     expect(p.expires_on.verified).toBe(true);
   });
 
-  test("never the name, not even unverified", () => {
-    // The check digits cover the number, the dates and the optional field, and
-    // nothing else — the name is excluded by the standard. It is also the
-    // field that decides whose document this is, which is why it is not
-    // offered at all rather than offered with a caveat nobody reads.
+  test("the name is a printed detail, offered unchecked, and never whose the document is", () => {
+    // No check digit covers a name (ICAO 9303). Whose the document is was
+    // chosen by a person before it was read; the name printed on it is a
+    // detail like a KTP's Nama, offered with a note and never verified (D51).
     const proposals = proposalsFromMrz(FIELDS);
-    const fields = proposals.map((p) => p.field);
+    const p = proposed(FIELDS);
 
-    expect(fields).not.toContain("name");
-    expect(JSON.stringify(proposals)).not.toContain("ADEYEMI");
-    expect(JSON.stringify(proposals)).not.toContain("MAYA");
+    expect(proposals.map((x) => x.field)).not.toContain("ownerId");
+    expect(p["detail.nama"].value).toMatch(/ADEYEMI/);
+    expect(p["detail.nama"].verified).toBe(false);
+    expect(p["detail.nama"].note).toMatch(/no check digit/i);
+  });
+
+  test("the birth date is checked by its own digit; sex and nationality are not", () => {
+    const p = proposed({ ...FIELDS, birthDate: "910624", sex: "female", nationality: "IDN" });
+
+    expect(p["detail.tanggal_lahir"]).toMatchObject({ value: "1991-06-24", verified: true });
+    expect(p["detail.jenis_kelamin"]).toMatchObject({ value: "PEREMPUAN", verified: false });
+    expect(p["detail.kewarganegaraan"]).toMatchObject({ value: "INDONESIA", verified: false });
   });
 
   test("the issuing state is offered, and marked unchecked", () => {

@@ -196,16 +196,22 @@ export async function readMrz(
   const height = turned ? meta.width : meta.height;
 
   // The strip sits in the bottom quarter to third of the page. Both are tried
-  // because passports and ID cards place it differently.
-  const bands = [0.25, 0.33, 0.2];
+  // because passports and ID cards place it differently. A photo with table
+  // under the passport has it higher: once any band shows a strip's `<<`, the
+  // lower half and two windows above the bottom are tried too. Only then, so a
+  // KTP, which has no strip, costs three reads here and not six.
+  const bands: [number, number][] = [[0.75, 1], [0.67, 1], [0.8, 1]];
+  const higher: [number, number][] = [[0.5, 1], [0.45, 0.85], [0.3, 0.75]];
+  let seen = false;
 
-  for (const band of bands) {
-    const top = Math.floor(height * (1 - band));
+  for (let b = 0; b < bands.length; b++) {
+    const [from, to] = bands[b];
+    const top = Math.floor(height * from);
     const crop = await sharp(image)
       // Before extract, always. The other order crops the wrong edge and
       // reports success.
       .autoOrient()
-      .extract({ left: 0, top, width, height: height - top })
+      .extract({ left: 0, top, width, height: Math.floor(height * to) - top })
       .greyscale()
       .normalise()
       // OCR-B needs height to read well; 3x is enough and keeps it quick.
@@ -218,6 +224,11 @@ export async function readMrz(
       psm: "6",
       whitelist: MRZ_ALPHABET,
     }).catch(() => "");
+
+    if (!seen && text.includes("<<")) {
+      seen = true;
+      bands.push(...higher);
+    }
 
     const lines = text
       .split("\n")
@@ -232,18 +243,50 @@ export async function readMrz(
       const candidate = lines.slice(-count);
       if (candidate.length !== count) continue;
 
-      try {
-        const result = parse(candidate);
-        if (result.valid) {
-          return { fields: flatten(result.fields), valid: true };
+      for (const strip of stripVariants(candidate)) {
+        try {
+          // `autocorrect` swaps O for 0 and the like where the format says digit.
+          const result = parse(strip, { autocorrect: true });
+          if (result.valid) {
+            return { fields: flatten(result.fields), valid: true };
+          }
+        } catch {
+          // Not a strip, or not one of the three formats. Try the next.
         }
-      } catch {
-        // Not a strip, or not one of the three formats. Try the next crop.
       }
     }
   }
 
   return null;
+}
+
+/**
+ * The strip as read, then as it would read with one character too many taken
+ * out or one lost filler put back, line by line. A passport's strip read with
+ * a single stray letter (`91O06248` for `9106248`) is 45 long and the parser
+ * refuses it whole; one of these is the strip that was printed. Safe because
+ * only a version whose check digits all agree is ever accepted, and a name
+ * line, which no digit covers, is only ever padded or cut at its fillers.
+ */
+export function stripVariants(lines: string[]): string[][] {
+  const length = lines.length === 3 ? 30 : lines.every((l) => l.length >= 40) ? 44 : 36;
+  const fit = (line: string): string[] => {
+    if (line.length === length) return [line];
+    if (line.length === length + 1) return [...line].map((_, i) => line.slice(0, i) + line.slice(i + 1));
+    if (line.length === length - 1) return Array.from({ length }, (_, i) => line.slice(0, i) + "<" + line.slice(i));
+    return [];
+  };
+  // The name line: only its trailing fillers can be wrong in number.
+  const filled = (line: string) => (line.length > length ? line.replace(/<+$/, "").padEnd(length, "<").slice(0, length) : line.padEnd(length, "<"));
+  const name = lines.length === 3 ? 2 : 0;
+
+  let out: string[][] = [[]];
+  for (const [i, line] of lines.entries()) {
+    const options = i === name ? [...new Set([line, filled(line)])].filter((l) => l.length === length) : fit(line);
+    out = out.flatMap((done) => options.map((o) => [...done, o]));
+  }
+  // The strip as read first, so a clean read costs one parse.
+  return out.length ? out : [lines];
 }
 
 function flatten(fields: Record<string, unknown>): Record<string, string> {
@@ -504,6 +547,25 @@ export function proposalsFromMrz(fields: Record<string, string>): Proposal[] {
     }
   }
 
+  if (fields.birthDate) {
+    const date = fromMrzDate(fields.birthDate, "past");
+    // Covered by its own check digit.
+    if (date) proposals.push({ field: "detail.tanggal_lahir", value: date, source: "mrz", verified: true });
+  }
+
+  // The rest are proposals a person checks against the page: no check digit
+  // covers a name, a sex or a nationality.
+  const name = [fields.firstName, fields.lastName].filter(Boolean).join(" ").trim();
+  if (name) proposals.push({ field: "detail.nama", value: name, source: "mrz", verified: false, note: "No check digit covers the name. Check the spelling against the page." });
+  if (fields.sex === "male" || fields.sex === "female") {
+    proposals.push({ field: "detail.jenis_kelamin", value: fields.sex === "male" ? "LAKI-LAKI" : "PEREMPUAN", source: "mrz", verified: false });
+  }
+  if (fields.nationality) {
+    // As the page and a KTP word it; other countries keep their three-letter code.
+    const value = fields.nationality === "IDN" ? "INDONESIA" : fields.nationality;
+    proposals.push({ field: "detail.kewarganegaraan", value, source: "mrz", verified: false });
+  }
+
   if (fields.issuingState) {
     proposals.push({
       field: "issuer_country",
@@ -709,15 +771,17 @@ async function readImage(bytes: Buffer): Promise<ReadResult> {
   const hasMrzModel = await mrzModelAvailable();
   const mrz = hasMrzModel ? await readMrz(page.bytes).catch(() => null) : null;
 
+  // The page is read too, strip or not: the date of issue, the issuing office
+  // and the place of birth are printed only on the page.
+  const text = await readPageText(page.bytes).catch(() => "");
+
   if (mrz?.valid) {
     return {
       proposals: proposalsFromMrz(mrz.fields),
-      text: "",
-      how: `${page.how}Read from the machine-readable strip, and the check digits agree.`,
+      text,
+      how: `${page.how}Read from the machine-readable strip, and its check digits agree; the rest from the page.`,
     };
   }
-
-  const text = await readPageText(page.bytes).catch(() => "");
 
   return {
     proposals: proposalsFromText(text),

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { DOCUMENT_KINDS } from "./document-kinds";
-import { fieldsFor, fixDigits, GENERIC_FIELDS, KIND_FIELDS, nikFacts, readKind } from "./document-fields";
+import { fieldsFor, fixDigits, GENERIC_FIELDS, indonesianDate, KIND_FIELDS, nikFacts, readKind, wordsToNumber } from "./document-fields";
 
 describe("every paper in the list has its own fields", () => {
   const names = Object.values(DOCUMENT_KINDS).flat();
@@ -153,4 +153,107 @@ test("other Indonesian cards: numbers found by their labels, letters a camera co
   expect(readKind("NPWP", "NPWP : 12.345.678.9-012.345").find((p) => p.field === "identifier")?.value).toBe("123456789012345");
   expect(readKind("SIM", "Berlaku s/d : 17-08-2029").find((p) => p.field === "expires_on")?.value).toBe("2029-08-17");
   expect(fixDigits("O1Il|SB")).toBe("0111158");
+});
+
+describe("a passport's page, as the reader sees it", () => {
+  // Labels on one line, values under them, two columns at a time: what
+  // Tesseract made of a made-up Indonesian passport.
+  const PAGE = [
+    "REPUBLIK INDONESIA",
+    "Jenis / Type Kode Negara / Country Code No. Paspor / Passport No.",
+    "IDN X1234567",
+    "Nama Lengkap / Full Name",
+    "SITI RAHAYU CONTOH",
+    "Kewarganegaraan / Nationality Jenis Kelamin / Sex",
+    "INDONESIA P/F",
+    "Tanggal Lahir / Date Birth Tempat Lahir / Place Birth",
+    "24 JUN 1991 BANDUNG",
+    "Tanggal Pengeluaran / Date Issue Tanggal Habis Berlaku / Date Expiry",
+    "15 MEI 2021 15 MEI 2031",
+    "No. Register / Reg. No. Kantor yang Mengeluarkan / Issuing Office",
+    "2A11JC1234-ABC JAKARTA SELATAN",
+  ].join("\n");
+  const read = Object.fromEntries(readKind("Passport", PAGE).map((p) => [p.field, p.value]));
+
+  test("every field the page prints", () => {
+    expect(read).toMatchObject({
+      identifier: "X1234567",
+      "detail.nama": "SITI RAHAYU CONTOH",
+      "detail.kewarganegaraan": "INDONESIA",
+      "detail.jenis_kelamin": "PEREMPUAN",
+      "detail.tempat_lahir": "BANDUNG",
+      "detail.tanggal_lahir": "1991-06-24",
+      issued_on: "2021-05-15",
+      expires_on: "2031-05-15",
+      place_of_issue: "JAKARTA SELATAN",
+    });
+  });
+});
+
+describe("dates as Indonesian papers write them", () => {
+  test("in figures, with a month name, and in words", () => {
+    expect(indonesianDate("17-08-1990")).toBe("1990-08-17");
+    expect(indonesianDate("15 MEI 2021")).toBe("2021-05-15");
+    expect(indonesianDate("4 Agustus 2015")).toBe("2015-08-04");
+    expect(indonesianDate("empat Februari tahun seribu sembilan ratus sembilan puluh")).toBe("1990-02-04");
+    expect(indonesianDate("dua puluh tiga Desember tahun dua ribu dua puluh satu")).toBe("2021-12-23");
+    expect(indonesianDate("31 FEB 2021")).toBeNull();
+  });
+
+  test("number words", () => {
+    expect(wordsToNumber("sebelas")).toBe(11);
+    expect(wordsToNumber("tujuh belas")).toBe(17);
+    expect(wordsToNumber("dua ratus lima puluh")).toBe(250);
+    expect(wordsToNumber("seribu sembilan ratus delapan puluh tujuh")).toBe(1987);
+    expect(wordsToNumber("banyak")).toBeNull();
+  });
+});
+
+describe("other papers", () => {
+  test("a SIM's place of birth, blood type, sex and class, as its labels print them", () => {
+    const sim = [
+      "SIM A 9105-2406-123456",
+      "2. Tempat & Tgl. Lahir : BANDUNG, 24-06-1991",
+      "3. Gol. Darah - Jenis Kelamin : O - PEREMPUAN",
+      "6. Diterbitkan Oleh : POLRES METRO JAKARTA SELATAN",
+    ].join("\n");
+    const read = Object.fromEntries(readKind("SIM", sim).map((p) => [p.field, p.value]));
+    expect(read).toMatchObject({
+      "detail.tempat_lahir": "BANDUNG",
+      "detail.golongan_darah": "O",
+      "detail.jenis_kelamin": "PEREMPUAN",
+      "detail.golongan": "A",
+      place_of_issue: "POLRES METRO JAKARTA SELATAN",
+    });
+  });
+
+  test("an NPWP card's unlabelled name and address", () => {
+    const card = "NPWP : 12.345.678.9-012.000\nSITI RAHAYU CONTOH\nNIK : 3174016406910002\nJL. CONTOH NO. 1 RT 001 RW 002";
+    const read = Object.fromEntries(readKind("NPWP", card).map((p) => [p.field, p.value]));
+    expect(read["detail.nama"]).toBe("SITI RAHAYU CONTOH");
+    expect(read["detail.alamat"]).toBe("JL. CONTOH NO. 1 RT 001 RW 002");
+  });
+
+  test("an Akta kelahiran, which is a sentence", () => {
+    const akta = [
+      "KUTIPAN AKTA KELAHIRAN",
+      "Berdasarkan Akta Kelahiran Nomor 3174-LT-01022015-0001",
+      "bahwa di JAKARTA pada tanggal empat Februari tahun seribu",
+      "sembilan ratus sembilan puluh telah lahir BUDI CONTOH, anak ke satu",
+      "laki-laki dari ayah AHMAD CONTOH dan ibu SITI CONTOH",
+    ].join("\n");
+    const read = Object.fromEntries(readKind("Akta kelahiran", akta).map((p) => [p.field, p.value]));
+    expect(read).toMatchObject({
+      identifier: "3174-LT-01022015-0001",
+      "detail.tempat_lahir": "JAKARTA",
+      "detail.tanggal_lahir": "1990-02-04",
+      "detail.nama": "BUDI CONTOH",
+      "detail.nama_ayah": "AHMAD CONTOH",
+      "detail.nama_ibu": "SITI CONTOH",
+    });
+  });
+
+  test("a KTP's blood type left blank still reads as blank", () => {
+    expect(readKind("KTP", "Gol. Darah : -\n").find((p) => p.field === "detail.golongan_darah")?.value).toBe("-");
+  });
 });
