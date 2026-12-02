@@ -61,10 +61,12 @@ export function TreePicture({
   const chosen = people.find((person) => person.ownerId === selected) ?? null;
   const layout = layoutTree(people, edges);
   const lines = familyLines(edges, layout);
+  // At least 600 wide, the extra split either side, so a small family sits in the middle.
+  const wholeW = Math.max(layout.width + PAD * 2, 600);
   const whole = {
-    x: -PAD,
+    x: -PAD - (wholeW - layout.width - PAD * 2) / 2,
     y: -PAD - (tags?.size ? 24 : 0),
-    w: Math.max(layout.width + PAD * 2, 600),
+    w: wholeW,
     h: layout.height + PAD * 2 + (tags?.size ? 24 : 0),
   };
   const svg = useRef<SVGSVGElement>(null);

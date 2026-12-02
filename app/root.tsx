@@ -14,6 +14,7 @@ import {
 import type { Route } from "./+types/root";
 import "./app.css";
 import { auth } from "./auth.server";
+import { answer, isOpen, markOpen, otherTabOpen } from "./open-marker";
 import { getSignedInUser, withVault } from "./session.server";
 import { readSettings } from "./settings.server";
 import { SignedOut } from "./signed-out";
@@ -70,7 +71,11 @@ const store = {
  *   that opens or comes back to a stale one signs out, unless its session is
  *   one that just began (a sign-in, not a return);
  * - **connection lost**: the moment the device goes offline the page is
- *   covered, and it signs out as soon as it can reach the vault again.
+ *   covered, and it signs out as soon as it can reach the vault again;
+ * - **closed** (D49): the app or the browser was closed since the sign-in.
+ *   The sign-in page marks its window in sessionStorage, which closing wipes;
+ *   a page that opens without the mark asks the vault's other tabs, and with
+ *   none to answer (a new tab of an open vault copies the mark) it signs out.
  *
  * ponytail: enforced by the page. The server's own session lifetime is the
  * backstop; a stolen cookie is not stopped by any of this.
@@ -96,6 +101,8 @@ function AutoLock({ minutes, signedInAt }: { minutes: number | null; signedInAt:
     const lost = store.get(LOST_KEY);
     if (lost && signedInAt !== null && lost > signedInAt) return lock();
     if (stale() && !fresh) return lock();
+    if (isOpen()) answer();
+    else void otherTabOpen().then((other) => (other ? markOpen() : lock()));
     if (!navigator.onLine) setOffline(true);
 
     const beat = () => {

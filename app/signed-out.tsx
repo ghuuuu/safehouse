@@ -1,4 +1,7 @@
+import { useEffect } from "react";
+
 import { Logo } from "./logo";
+import { markOpen } from "./open-marker";
 
 /**
  * The frame for every page with no sidebar: sign-in, first run, an invite
@@ -6,6 +9,8 @@ import { Logo } from "./logo";
  * whatever it asks for, on the dark ground with a faint honey glow behind it.
  */
 export function SignedOut({ title, children, wide }: { title: React.ReactNode; children: React.ReactNode; wide?: boolean }) {
+  // A sign-in in this window: the vault may stay open in it until it closes (D49).
+  useEffect(markOpen, []);
   return (
     <main className="relative isolate flex min-h-screen flex-col items-center justify-center gap-7 overflow-hidden bg-paper px-4 py-10">
       <div

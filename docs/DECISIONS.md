@@ -1733,3 +1733,16 @@ the backstop: none of this stops a stolen cookie.
 The number on a record is behind an eye: the first show is the logged reveal
 (D14), afterwards the eye only hides and shows it on this page. Every detail
 has a copy button; copying the number reveals it first, and so is logged too.
+
+## D49 — Closing the app or the browser signs out
+
+**Decided by the owner, 2026-12-02.** Reopening the installed app or the
+browser asks for a sign-in again, however soon. The sign-in page marks its
+window in sessionStorage, which the browser forgets when the window closes.
+A signed-in page that opens without the mark asks the vault's other open tabs
+over a BroadcastChannel: a link opened in a new tab finds one and carries on,
+a reopened app finds none and signs out (the same POST as the button).
+
+Like D48 this is enforced by the page, and the session cookie's own lifetime
+stays the backstop. A browser that restores tabs with their sessionStorage
+after a crash keeps the mark; the one-minute away lock (D48) still applies.
