@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   isRouteErrorResponse,
   Links,
@@ -13,6 +13,7 @@ import {
 
 import type { Route } from "./+types/root";
 import "./app.css";
+import { auth } from "./auth.server";
 import { getSignedInUser, withVault } from "./session.server";
 import { readSettings } from "./settings.server";
 import { SignedOut } from "./signed-out";
@@ -22,43 +23,139 @@ import { SignedOut } from "./signed-out";
  * A signed-out page (sign-in, set-password) gets nothing and no timer.
  */
 export async function loader({ request }: Route.LoaderArgs) {
-  if (!(await getSignedInUser(request))) return { autoLockMinutes: null };
+  if (!(await getSignedInUser(request))) return { autoLockMinutes: null, signedInAt: null };
   const settings = await withVault(request, (db) => readSettings(db));
-  return { autoLockMinutes: settings?.autoLockMinutes ?? null };
+  // When this session began: lets the page tell a sign-in that just happened
+  // from an old session found on reopening the app (`AutoLock`).
+  const session = await auth.api.getSession({ headers: request.headers });
+  return {
+    autoLockMinutes: settings?.autoLockMinutes ?? null,
+    signedInAt: session?.session.createdAt ? new Date(session.session.createdAt).getTime() : null,
+  };
 }
 
+/** How long the vault may go unseen (app closed, phone locked, another app in front) before it locks. */
+const AWAY_SECONDS = 60;
+/** A session younger than this, met with no sign of life, is a sign-in that just happened. */
+const FRESH_SECONDS = 120;
+const ALIVE_KEY = "safehouse-alive";
+const LOST_KEY = "safehouse-connection-lost";
+
+/** localStorage, or nothing at all where the browser refuses it. */
+const store = {
+  get: (key: string) => {
+    try {
+      return Number(window.localStorage.getItem(key) ?? 0);
+    } catch {
+      return 0;
+    }
+  },
+  set: (key: string, value: number | null) => {
+    try {
+      if (value === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, String(value));
+    } catch {
+      /* private mode: the idle lock still works */
+    }
+  },
+};
+
 /**
- * Auto-lock (D36): a page nobody has touched for the household's interval
- * signs itself out, the same POST as the sign-out button.
+ * Auto-lock (D36, D48). Signs out, the same POST as the sign-out button:
  *
- * ponytail: enforced by the page, so a closed laptop with the tab asleep locks
- * when it wakes, not on the minute. The server's own session lifetime is the
- * backstop; enforcing idleness there needs a session touch on every request.
+ * - **idle**: nobody has touched the page for the household's interval;
+ * - **away**: the vault has not been on screen for a minute, which is what
+ *   closing the app, locking the phone or switching apps looks like. Every
+ *   open page writes a heartbeat to localStorage while it is visible; a page
+ *   that opens or comes back to a stale one signs out, unless its session is
+ *   one that just began (a sign-in, not a return);
+ * - **connection lost**: the moment the device goes offline the page is
+ *   covered, and it signs out as soon as it can reach the vault again.
+ *
+ * ponytail: enforced by the page. The server's own session lifetime is the
+ * backstop; a stolen cookie is not stopped by any of this.
  */
-function AutoLock({ minutes }: { minutes: number }) {
+function AutoLock({ minutes, signedInAt }: { minutes: number | null; signedInAt: number | null }) {
   const submit = useSubmit();
+  const [offline, setOffline] = useState(false);
 
   useEffect(() => {
-    const limit = minutes * 60_000;
-    let last = Date.now();
-    const touch = () => (last = Date.now());
+    let done = false;
+    const lock = () => {
+      if (done) return;
+      done = true;
+      store.set(ALIVE_KEY, null);
+      store.set(LOST_KEY, null);
+      submit(null, { method: "post", action: "/sign-out" });
+    };
+
+    const now = () => Date.now();
+    const fresh = signedInAt !== null && now() - signedInAt < FRESH_SECONDS * 1000;
+    const stale = () => now() - store.get(ALIVE_KEY) > AWAY_SECONDS * 1000;
+    // Lost before this session began means an older session; this one is new.
+    const lost = store.get(LOST_KEY);
+    if (lost && signedInAt !== null && lost > signedInAt) return lock();
+    if (stale() && !fresh) return lock();
+    if (!navigator.onLine) setOffline(true);
+
+    const beat = () => {
+      if (document.visibilityState === "visible") store.set(ALIVE_KEY, now());
+    };
+    beat();
+
+    // Idle: no touch for the household's interval.
+    let last = now();
+    const touch = () => (last = now());
     const events = ["pointerdown", "keydown", "scroll", "touchstart"] as const;
     events.forEach((e) => window.addEventListener(e, touch, { passive: true }));
 
-    const check = window.setInterval(() => {
-      if (Date.now() - last >= limit) {
-        window.clearInterval(check);
-        submit(null, { method: "post", action: "/sign-out" });
-      }
-    }, 15_000);
+    const tick = window.setInterval(() => {
+      if (minutes && now() - last >= minutes * 60_000) return lock();
+      beat();
+    }, 10_000);
 
-    return () => {
-      window.clearInterval(check);
-      events.forEach((e) => window.removeEventListener(e, touch));
+    // Away: a page frozen in the background comes back to a stale heartbeat.
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (stale()) lock();
+      else beat();
     };
-  }, [minutes, submit]);
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && stale()) lock();
+    };
+    const onOffline = () => {
+      store.set(LOST_KEY, now());
+      setOffline(true);
+    };
+    const onOnline = () => {
+      if (store.get(LOST_KEY)) lock();
+    };
 
-  return null;
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.clearInterval(tick);
+      events.forEach((e) => window.removeEventListener(e, touch));
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [minutes, signedInAt, submit]);
+
+  if (!offline) return null;
+  // Nothing of the vault stays on screen while it cannot be reached.
+  return (
+    <div role="alert" className="fixed inset-0 z-[100] grid place-items-center bg-paper p-6 text-center">
+      <div className="flex max-w-xs flex-col items-center gap-3">
+        <img src="/icons/icon-192.png" alt="" className="size-16" />
+        <p className="text-lg font-semibold">Connection lost</p>
+        <p className="text-sm text-gray-500">The vault locked itself. Sign in again once this device is back online.</p>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -145,7 +242,7 @@ export default function App({ loaderData }: Route.ComponentProps) {
   return (
     <>
       <Waiting />
-      {loaderData.autoLockMinutes ? <AutoLock minutes={loaderData.autoLockMinutes} /> : null}
+      {loaderData.signedInAt !== null ? <AutoLock minutes={loaderData.autoLockMinutes} signedInAt={loaderData.signedInAt} /> : null}
       <Outlet />
     </>
   );

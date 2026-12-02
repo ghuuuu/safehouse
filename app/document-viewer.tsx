@@ -105,88 +105,209 @@ function PageStack({ file, title, at }: { file: File; title: string; at: number 
 }
 
 /**
- * The whole screen, with the pages in a scroller that zooms. The
- * browser scrolls and flings as it always does; only the zoom is ours:
- * two fingers pinch (touch), Ctrl and the wheel or a trackpad pinch (desktop),
- * a double tap or double click toggles, and − / + step. Zooming widens the
- * pages and moves the scroll so the point under the fingers stays put.
+ * The whole screen, with the pages in a scroller that zooms. The browser
+ * scrolls and flings as it always does; only the zoom is ours.
+ *
+ * Smooth because a gesture never re-lays the page out while it runs: the pages
+ * are scaled with a CSS transform anchored on the point between the fingers,
+ * so that point stays under them, and moving both fingers pans. When the
+ * fingers lift, the zoom is made real: the pages are laid out at the new width
+ * and the scroll moved so nothing on screen shifts. Pinching past the limits
+ * gives a little and springs back. Two fingers pinch, a double tap toggles,
+ * Ctrl and the wheel (or a trackpad pinch) zoom on a desktop, − / + step.
  */
 function FullScreen({ file, title, at, arrows, onClose }: { file: File; title: string; at: number; arrows: React.ReactNode; onClose: () => void }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
-  const zoomRef = useRef(1);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-
-  /** Zoom to `next`, keeping the content under (x, y) — scroller coordinates — where it is. */
-  const zoomAt = (next: number, x?: number, y?: number) => {
-    const el = scroller.current;
-    if (!el) return;
-    const z0 = zoomRef.current;
-    const z1 = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
-    if (z1 === z0) return;
-    const px = x ?? el.clientWidth / 2;
-    const py = y ?? el.clientHeight / 2;
-    const cx = el.scrollLeft + px;
-    const cy = el.scrollTop + py;
-    zoomRef.current = z1;
-    setZoom(z1);
-    // After the width has changed: the same content point, under the same spot.
-    requestAnimationFrame(() => {
-      el.scrollLeft = cx * (z1 / z0) - px;
-      el.scrollTop = cy * (z1 / z0) - py;
-    });
-  };
+  /** Zoom to `next` by the point (x, y) on screen, animated. Set up in the effect below. */
+  const zoomTo = useRef<(next: number, x?: number, y?: number) => void>(() => {});
 
   useEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
+    const box = scroller.current!;
+    const pages = content.current!;
     const prior = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    el.focus();
+    box.focus();
 
-    let pinch: { distance: number; zoom: number } | null = null;
-    const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-    const middle = (t: TouchList) => {
-      const r = el.getBoundingClientRect();
-      return [(t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top] as const;
+    const PAD = 8; // p-2
+    let current = 1;
+    const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+
+    // One gesture: the point on the pages it is anchored on (px from their
+    // corner, at the zoom it started from), where on screen that was, and
+    // where the anchor is now.
+    type Gesture = { cx: number; cy: number; x0: number; y0: number; x: number; y: number; scale: number };
+
+    let settleTimer = 0;
+    let pending: { g: Gesture; scale: number } | null = null;
+
+    const begin = (x: number, y: number): Gesture => {
+      finish();
+      const r = pages.getBoundingClientRect();
+      return { cx: x - r.left, cy: y - r.top, x0: x, y0: y, x, y, scale: 1 };
     };
+
+    /** How far the pages' corner moves for `scale`. Back at fit, to exactly where the fitted page will sit. */
+    const offset = (g: Gesture, scale: number) => {
+      if (current * scale <= MIN_ZOOM + 1e-6) {
+        const sr = box.getBoundingClientRect();
+        const r = pages.getBoundingClientRect();
+        return {
+          dx: sr.left + PAD + Math.max(0, (box.clientWidth - 2 * PAD - r.width * scale) / 2) - r.left,
+          dy: sr.top + PAD - r.top,
+        };
+      }
+      return { dx: g.cx * (1 - scale) + (g.x - g.x0), dy: g.cy * (1 - scale) + (g.y - g.y0) };
+    };
+
+    const show = (g: Gesture, scale: number, animate: boolean) => {
+      const { dx, dy } = offset(g, scale);
+      pages.style.transition = animate ? "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)" : "none";
+      pages.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
+    };
+
+    /** Make the zoom real: lay out at the new width, then scroll so the anchor stays put. One frame, no paint between. */
+    const commit = (g: Gesture, scale: number) => {
+      const z1 = clampZoom(current * scale);
+      const real = z1 / current;
+      current = z1;
+      pages.style.transition = "none";
+      pages.style.transform = "";
+      pages.style.width = `${z1 * 100}%`;
+      pages.style.maxWidth = `${z1 * 60}rem`;
+      if (z1 <= MIN_ZOOM + 1e-6) {
+        box.scrollLeft = 0;
+        box.scrollTop = 0;
+      } else {
+        const r = pages.getBoundingClientRect(); // the new layout, read before anything is painted
+        box.scrollLeft += r.left + g.cx * real - g.x;
+        box.scrollTop += r.top + g.cy * real - g.y;
+      }
+      setZoom(z1);
+    };
+
+    function finish() {
+      window.clearTimeout(settleTimer);
+      if (pending) commit(pending.g, pending.scale);
+      pending = null;
+    }
+
+    /** Spring to `scale` (held to the limits), then make it real. */
+    const settle = (g: Gesture, scale: number) => {
+      const target = clampZoom(current * scale) / current;
+      show(g, target, true);
+      pending = { g, scale: target };
+      settleTimer = window.setTimeout(finish, 230);
+    };
+
+    zoomTo.current = (next, x, y) => {
+      const r = box.getBoundingClientRect();
+      const g = begin(x ?? r.left + r.width / 2, y ?? r.top + r.height / 2);
+      settle(g, next / current);
+    };
+
+    /** Past a limit a pinch gives a little, not freely. */
+    const resist = (raw: number) => {
+      const lo = MIN_ZOOM / current;
+      const hi = MAX_ZOOM / current;
+      if (raw < lo) return lo * Math.pow(raw / lo, 0.3);
+      if (raw > hi) return hi * Math.pow(raw / hi, 0.3);
+      return raw;
+    };
+
+    // Touch: two fingers pinch and pan; one finger tapped twice toggles.
+    const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const middle = (t: TouchList) => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2] as const;
+    let pinch: Gesture | null = null;
+    let startSpread = 1;
+    let tap: { x: number; y: number; at: number; moved: boolean } | null = null;
+    let lastTap: { x: number; y: number; at: number } | null = null;
+
     const onStart = (e: TouchEvent) => {
-      if (e.touches.length === 2) pinch = { distance: spread(e.touches), zoom: zoomRef.current };
+      if (e.touches.length === 2) {
+        tap = null;
+        const [x, y] = middle(e.touches);
+        pinch = begin(x, y);
+        startSpread = spread(e.touches) || 1;
+      } else if (e.touches.length === 1) {
+        tap = { x: e.touches[0].clientX, y: e.touches[0].clientY, at: Date.now(), moved: false };
+      }
     };
     const onMove = (e: TouchEvent) => {
+      if (tap && e.touches.length === 1 && Math.hypot(e.touches[0].clientX - tap.x, e.touches[0].clientY - tap.y) > 10) tap.moved = true;
       if (!pinch || e.touches.length !== 2) return;
       e.preventDefault();
       const [x, y] = middle(e.touches);
-      zoomAt(pinch.zoom * (spread(e.touches) / pinch.distance), x, y);
+      pinch.x = x;
+      pinch.y = y;
+      pinch.scale = resist(spread(e.touches) / startSpread);
+      show(pinch, pinch.scale, false);
     };
     const onEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) pinch = null;
+      if (pinch && e.touches.length < 2) {
+        const g = pinch;
+        pinch = null;
+        const wanted = current * g.scale;
+        // Out of bounds, or nearly back at fit: spring. Otherwise it stays exactly where the fingers left it.
+        if (wanted < MIN_ZOOM * 1.05 || wanted > MAX_ZOOM) settle(g, g.scale);
+        else commit(g, g.scale);
+        return;
+      }
+      if (tap && e.touches.length === 0 && !tap.moved && Date.now() - tap.at < 300) {
+        const now = Date.now();
+        if (lastTap && now - lastTap.at < 320 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 40) {
+          e.preventDefault(); // no mouse events after it, so no second zoom from dblclick
+          zoomTo.current(current > 1.2 ? 1 : 2.5, tap.x, tap.y);
+          lastTap = null;
+        } else lastTap = { x: tap.x, y: tap.y, at: now };
+      }
+      tap = null;
     };
+
+    // Ctrl and the wheel, or a trackpad pinch: shown at once, made real when it stops.
+    let wheel: Gesture | null = null;
+    let wheelTimer = 0;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      const r = el.getBoundingClientRect();
-      zoomAt(zoomRef.current * Math.exp(-e.deltaY / 200), e.clientX - r.left, e.clientY - r.top);
+      wheel ??= begin(e.clientX, e.clientY);
+      wheel.scale = Math.min(MAX_ZOOM / current, Math.max(MIN_ZOOM / current, wheel.scale * Math.exp(-e.deltaY / 150)));
+      show(wheel, wheel.scale, false);
+      window.clearTimeout(wheelTimer);
+      wheelTimer = window.setTimeout(() => {
+        const g = wheel!;
+        wheel = null;
+        commit(g, g.scale);
+      }, 140);
     };
+    const onDouble = (e: MouseEvent) => zoomTo.current(current > 1.2 ? 1 : 2.5, e.clientX, e.clientY);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeRef.current();
     };
 
-    el.addEventListener("touchstart", onStart, { passive: true });
-    el.addEventListener("touchmove", onMove, { passive: false });
-    el.addEventListener("touchend", onEnd, { passive: true });
-    el.addEventListener("wheel", onWheel, { passive: false });
+    box.addEventListener("touchstart", onStart, { passive: true });
+    box.addEventListener("touchmove", onMove, { passive: false });
+    box.addEventListener("touchend", onEnd, { passive: false });
+    box.addEventListener("touchcancel", onEnd, { passive: false });
+    box.addEventListener("wheel", onWheel, { passive: false });
+    box.addEventListener("dblclick", onDouble);
     window.addEventListener("keydown", onKey);
     return () => {
+      window.clearTimeout(settleTimer);
+      window.clearTimeout(wheelTimer);
       document.body.style.overflow = prior;
-      el.removeEventListener("touchstart", onStart);
-      el.removeEventListener("touchmove", onMove);
-      el.removeEventListener("touchend", onEnd);
-      el.removeEventListener("wheel", onWheel);
+      box.removeEventListener("touchstart", onStart);
+      box.removeEventListener("touchmove", onMove);
+      box.removeEventListener("touchend", onEnd);
+      box.removeEventListener("touchcancel", onEnd);
+      box.removeEventListener("wheel", onWheel);
+      box.removeEventListener("dblclick", onDouble);
       window.removeEventListener("keydown", onKey);
     };
-  }, []); // zoomAt and onClose are read through refs
+  }, []);
 
   return (
     <div role="dialog" aria-modal="true" aria-label={`${title}, full screen`} className="fixed inset-0 z-50 flex flex-col bg-paper text-gray-900">
@@ -195,9 +316,9 @@ function FullScreen({ file, title, at, arrows, onClose }: { file: File; title: s
         <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
         {arrows}
         <span className="flex items-center gap-1">
-          <button type="button" className="btn btn-secondary btn-sm min-w-10" disabled={zoom <= MIN_ZOOM} onClick={() => zoomAt(zoom / 1.5)} aria-label="Zoom out">−</button>
-          <button type="button" className="btn btn-secondary btn-sm min-w-12 font-mono" onClick={() => zoomAt(1)} aria-label="Fit to the screen">{Math.round(zoom * 100)}%</button>
-          <button type="button" className="btn btn-secondary btn-sm min-w-10" disabled={zoom >= MAX_ZOOM} onClick={() => zoomAt(zoom * 1.5)} aria-label="Zoom in">+</button>
+          <button type="button" className="btn btn-secondary btn-sm min-w-10" disabled={zoom <= MIN_ZOOM} onClick={() => zoomTo.current(zoom / 1.5)} aria-label="Zoom out">−</button>
+          <button type="button" className="btn btn-secondary btn-sm min-w-12 font-mono" onClick={() => zoomTo.current(1)} aria-label="Fit to the screen">{Math.round(zoom * 100)}%</button>
+          <button type="button" className="btn btn-secondary btn-sm min-w-10" disabled={zoom >= MAX_ZOOM} onClick={() => zoomTo.current(zoom * 1.5)} aria-label="Zoom in">+</button>
         </span>
         <a className="btn btn-secondary btn-sm no-underline" href={`/file/${file.id}`}>Download</a>
       </div>
@@ -205,12 +326,9 @@ function FullScreen({ file, title, at, arrows, onClose }: { file: File; title: s
         ref={scroller}
         tabIndex={-1}
         className="flex-1 overflow-auto overscroll-contain bg-black p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] outline-none [touch-action:pan-x_pan-y]"
-        onDoubleClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          zoomAt(zoomRef.current > 1.2 ? 1 : 2.5, e.clientX - r.left, e.clientY - r.top);
-        }}
       >
-        <div className="mx-auto" style={{ width: `${zoom * 100}%`, maxWidth: `${zoom * 60}rem` }}>
+        {/* Sized here once; after that the zoom sizes it directly, so a gesture never waits on React. */}
+        <div ref={content} className="mx-auto origin-top-left will-change-transform" style={{ width: "100%", maxWidth: "60rem" }}>
           <PageStack key={file.id} file={file} title={title} at={at} />
         </div>
       </div>

@@ -1704,3 +1704,24 @@ finger or a face reaches the server.
 The installable app (manifest, icons, offline page) belongs here too: its
 service worker serves only `offline.html` when the vault cannot be reached
 and caches nothing the vault sends.
+
+## D48 — The vault locks when it is left, not only when it is idle
+
+**Decided by the owner, 2026-12-02.** On top of the idle auto-lock (D36), a
+signed-in page signs itself out when:
+
+- **it has been out of sight for a minute** — the app closed, the phone
+  locked, another app in front. Each visible page writes a heartbeat to
+  localStorage every ten seconds; a page that opens, or comes back, to one
+  older than a minute signs out. A session that began in the last two
+  minutes is a sign-in, not a return, and is let through;
+- **the connection drops** — the page is covered the moment the device goes
+  offline, and signs out as soon as it can reach the vault again.
+
+Signing back in is one tap with a fingerprint or face (D47), which is what
+makes this strict a default bearable. The server's session lifetime remains
+the backstop: none of this stops a stolen cookie.
+
+The number on a record is behind an eye: the first show is the logged reveal
+(D14), afterwards the eye only hides and shows it on this page. Every detail
+has a copy button; copying the number reveals it first, and so is logged too.

@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
 import { Form, Link, redirect, useFetcher, useNavigation } from "react-router";
+
+import { copyText, CopyButton, IconButton } from "../copy-button";
 
 import type { Route } from "./+types/record.$documentId";
 import { ACTIONS, record as logEvent } from "../activity.server";
@@ -246,9 +249,12 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
                       <dt className="index text-gray-500">{def.label}</dt>
                       <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         {value ? (
-                          <span className={isDate(def) ? "font-mono font-medium" : "font-medium"}>
-                            {isDate(def) ? longDate(value) : value}
-                          </span>
+                          <>
+                            <span className={isDate(def) ? "font-mono font-medium" : "font-medium"}>
+                              {isDate(def) ? longDate(value) : value}
+                            </span>
+                            <CopyButton text={isDate(def) ? longDate(value) : value} label={def.label} />
+                          </>
                         ) : (
                           <span className="text-gray-500">Not recorded</span>
                         )}
@@ -382,27 +388,65 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
   );
 }
 
-/** The masked number, and its logged reveal (D14, D35). Its own request, never the page's. */
+/**
+ * The masked number (D14, D35). The eye shows and hides it; the first show
+ * asks the server, in its own logged request, never the page's. After that it
+ * stays in this page's memory until the page is left, and the eye only hides
+ * it from the screen. Copy fetches it first if it has not been shown.
+ */
 function MaskedNumber({ hasIdentifier }: { hasIdentifier: boolean }) {
   const reveal = useFetcher<{ revealed: string | null }>();
+  const [shown, setShown] = useState(false);
+  const [copyWhenOpen, setCopyWhenOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const number = reveal.data?.revealed ?? null;
+  const opening = reveal.state !== "idle";
 
-  if (reveal.data?.revealed) {
-    return <code className="ink-in rounded-sm bg-gray-100 px-2 py-1 font-mono tracking-wider">{reveal.data.revealed}</code>;
-  }
+  useEffect(() => {
+    if (!copyWhenOpen || !number) return;
+    setCopyWhenOpen(false);
+    copyText(number).then(setCopied);
+  }, [copyWhenOpen, number]);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+
   if (!hasIdentifier) return <span className="text-gray-500">Not recorded</span>;
 
+  const open = () => {
+    if (!number && !opening) reveal.submit({ intent: "reveal" }, { method: "post" });
+  };
+
   return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <span className="text-gray-500">
-        <span className="font-mono tracking-wider">••••••••</span> on file
+    <span className="flex items-center gap-1">
+      <span className={`font-mono font-medium tracking-wider ${shown && number ? "" : "text-gray-500"}`}>
+        {shown && number ? number : "•••• •••• ••••"}
       </span>
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm"
-        onClick={() => reveal.submit({ intent: "reveal" }, { method: "post" })}
-      >
-        {reveal.state === "submitting" ? "Opening…" : "Reveal"}
-      </button>
+      <IconButton
+        label={opening ? "Opening…" : shown ? "Hide the number" : "Show the number"}
+        icon={shown ? "eye-off" : "eye"}
+        pressed={shown}
+        disabled={opening}
+        onClick={() => {
+          open();
+          setShown(!shown);
+        }}
+      />
+      <IconButton
+        label={copied ? "Copied" : "Copy the number"}
+        icon={copied ? "check" : "copy"}
+        className={copied ? "text-accent" : ""}
+        disabled={opening}
+        onClick={async () => {
+          if (number) setCopied(await copyText(number));
+          else {
+            setCopyWhenOpen(true);
+            open();
+          }
+        }}
+      />
     </span>
   );
 }
