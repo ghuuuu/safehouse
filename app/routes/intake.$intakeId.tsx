@@ -150,7 +150,9 @@ function saveDetailsFrom(request: Request, id: string, form: FormData) {
 
 export default function Intake({ loaderData, actionData }: Route.ComponentProps) {
   const { intake, owners, mine } = loaderData;
-  const busy = useNavigation().state !== "idle";
+  const navigation = useNavigation();
+  const busy = navigation.state !== "idle";
+  const adding = navigation.state === "submitting" && navigation.formData?.get("intent") === "add";
   const result = actionData as { error?: string; saved?: string } | null | undefined;
   const needsSize = intake.pages.filter((p) => p.kind === "photo" && !p.size).length;
   // The fields follow the name as it is typed: pick KTP and a KTP's fields appear.
@@ -188,7 +190,10 @@ export default function Intake({ loaderData, actionData }: Route.ComponentProps)
               Add pages
               <input type="file" name="file" multiple accept={ACCEPTED_TYPES.join(",")} className="font-normal" />
             </label>
-            <button type="submit" name="intent" value="add" className="btn btn-secondary">Add</button>
+            <button type="submit" name="intent" value="add" disabled={busy} className="btn btn-secondary">
+              {adding ? "Adding and reading…" : "Add"}
+            </button>
+            {adding && <p role="status" className="w-full text-sm text-gray-600">Reading the new pages. This takes a few seconds a page; stay on this screen.</p>}
           </Form>
         </section>
 

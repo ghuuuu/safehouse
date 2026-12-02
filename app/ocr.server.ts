@@ -276,10 +276,20 @@ export async function readPageText(image: Buffer): Promise<string> {
   // first split apart: on a real KTP photo, Kewarganegaraan and Berlaku Hingga
   // lost their labels in psm 1 and kept them in psm 4. Fields take the first
   // match, so psm 1 still wins wherever it read a line.
-  // ponytail: doubles reading time per photo; drop the pass if pages get slow.
+  // A third, on the page doubled in size and made plain black and white, sees
+  // a line the card's pattern hid: Kel/Desa on the same KTP.
+  // ponytail: triples reading time per photo; drop passes if pages get slow.
   const first = (await tesseract(image, { psm: "1" })).trim();
   const second = (await tesseract(image, { psm: "4" }).catch(() => "")).trim();
-  return second ? `${first}\n\n${second}` : first;
+  const third = (await inked(image).then((b) => tesseract(b, { psm: "1" })).catch(() => "")).trim();
+  return [first, second, third].filter(Boolean).join("\n\n");
+}
+
+/** The page at twice its size, grey, stretched, and cut to black and white. */
+async function inked(image: Buffer): Promise<Buffer> {
+  const sharp = (await import("sharp")).default;
+  const { width } = await sharp(image).metadata();
+  return sharp(image).greyscale().normalise().resize({ width: Math.min((width ?? 1000) * 2, 4000) }).threshold(110).png().toBuffer();
 }
 
 /**
