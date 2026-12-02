@@ -9,6 +9,7 @@ import { TitleAndCategory, ownerOptions } from "../document-kinds";
 import {
   clearIdentifier,
   discardIntake,
+  draftIdentifier,
   type FieldState,
   type IntakePage,
   loadIntake,
@@ -42,8 +43,8 @@ export function meta() {
  * admin, D40); somebody else gets no row, and a 404. Its pages are the papers
  * themselves, so looking at them asks for the password the way a download
  * does (`requireStepUp`, D4). Filing goes through `records_write` exactly as
- * an upload always has. The identifier is never sent to this page: it says
- * whether one is on file, and a new one can be typed over it.
+ * an upload always has. The identifier is sent opened, so it can be checked
+ * against the card before filing; the page is behind that same password.
  */
 export async function loader({ request, params }: Route.LoaderArgs) {
   return withVault(request, async (db, user) => {
@@ -55,7 +56,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       select id, display_name as "displayName", kind from owners
       where archived_at is null order by kind, display_name
     `);
-    return { intake, owners: [...owners], mine: intake.createdBy === user.id };
+    const identifier = await draftIdentifier(db, params.intakeId);
+    return { intake, identifier, owners: [...owners], mine: intake.createdBy === user.id };
   });
 }
 
@@ -149,7 +151,7 @@ function saveDetailsFrom(request: Request, id: string, form: FormData) {
 }
 
 export default function Intake({ loaderData, actionData }: Route.ComponentProps) {
-  const { intake, owners, mine } = loaderData;
+  const { intake, identifier, owners, mine } = loaderData;
   const navigation = useNavigation();
   const busy = navigation.state !== "idle";
   const adding = navigation.state === "submitting" && navigation.formData?.get("intent") === "add";
@@ -232,7 +234,7 @@ export default function Intake({ loaderData, actionData }: Route.ComponentProps)
           </p>
 
           {fields.map((def) => (
-            <FieldInput key={def.key} def={def} state={intake.values[def.key]} hasIdentifier={intake.hasIdentifier} />
+            <FieldInput key={def.key} def={def} state={intake.values[def.key]} identifier={identifier} />
           ))}
 
           {result?.saved ? <p role="status" className="text-sm text-gray-500">{result.saved}</p> : null}
@@ -372,7 +374,7 @@ function SizeForm({ page, children }: { page: IntakePage; children: React.ReactN
   );
 }
 
-function FieldInput({ def, state, hasIdentifier }: { def: FieldDef; state?: FieldState; hasIdentifier: boolean }) {
+function FieldInput({ def, state, identifier }: { def: FieldDef; state?: FieldState; identifier: string | null }) {
   const read = state && state.source !== "person";
   const badge = read ? (
     <em className={`stamp not-italic ${state.verified ? "stamp-quiet" : "stamp-soon"}`}>{state.verified ? "read and checked" : "read by machine"}</em>
@@ -392,12 +394,12 @@ function FieldInput({ def, state, hasIdentifier }: { def: FieldDef; state?: Fiel
           <input
             name="identifier"
             autoComplete="off"
-            placeholder={hasIdentifier ? "A number is on file. Type to replace it." : ""}
+            defaultValue={identifier ?? ""}
             className="field font-mono font-normal"
           />
         </label>
         {state?.note ? <span className="text-xs font-normal text-gray-500">{state.note}</span> : null}
-        {hasIdentifier ? (
+        {identifier ? (
           <button type="submit" name="intent" value="forget-number" className="self-start text-sm font-normal text-gray-500 underline hover:text-gray-900">
             Clear the number on file
           </button>

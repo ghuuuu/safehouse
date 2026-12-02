@@ -459,9 +459,10 @@ export async function saveDetails(
   for (const field of Object.keys(details.values).filter(isFieldKey)) {
     const value = (details.values[field] ?? "").trim().slice(0, 500);
     if (field === "identifier") {
-      // Left blank with one already on file means "keep it": the form never
-      // receives the number, so blank cannot mean anything else.
+      // Blank means "keep it" (clearing has its own button), and the number
+      // sent back unchanged keeps what the reader found and checked.
       if (value === "") continue;
+      if (intake.hasIdentifier && value === (await draftIdentifier(db, intakeId))) continue;
       identifier = sealIdentifier(value, intakeId);
       values.identifier = { source: "person", masked: true };
       continue;
@@ -484,6 +485,16 @@ export async function saveDetails(
       updated_at = now()
     where id = ${intakeId}
   `);
+}
+
+/**
+ * The number on a draft, opened so the person filing it can check it against
+ * the card. The draft page is already behind a recent password (D4), and only
+ * its uploader or an admin reaches the row at all (D40).
+ */
+export async function draftIdentifier(db: VaultTransaction, intakeId: string): Promise<string | null> {
+  const [row] = [...(await db.execute<{ sealed: Buffer | null }>(sql`select identifier_sealed as sealed from intakes where id = ${intakeId}`))];
+  return row?.sealed ? openIdentifier(Buffer.from(row.sealed), intakeId) : null;
 }
 
 /** Forget the identifier on file, the one way to clear it. */

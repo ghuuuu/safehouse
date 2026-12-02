@@ -15,7 +15,7 @@ import { sql } from "drizzle-orm";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-import { openIdentifier } from "../field-crypto.server";
+import { openIdentifier, sealIdentifier } from "../field-crypto.server";
 import { mmToPt } from "../paper";
 import { OWNER, USER } from "./fixture";
 import { closeTestDatabase, owner, prepareTestDatabase } from "./test-harness";
@@ -120,6 +120,31 @@ describe("a photographed card, filed", () => {
 
     const left = await owner()`select count(*)::int as n from intakes where id = ${id}`;
     expect(left[0].n).toBe(0);
+  });
+});
+
+describe("a draft's number, shown to check against the card", () => {
+  test("opens for the page, and sent back unchanged keeps the reader's check", async () => {
+    const id = await draftWith(USER.maya, await photographedCard(), "image/jpeg");
+    await owner()`update intakes set identifier_sealed = ${sealIdentifier("3275011708900001", id)},
+      fields = jsonb_set(fields, '{values}', coalesce(fields->'values', '{}') || '{"identifier":{"source":"page-text","masked":true,"verified":true}}') where id = ${id}`;
+    const save = (identifier: string) =>
+      asUser(USER.maya, (db) => intake.saveDetails(db, id, { ownerId: OWNER.maya, category: "personal", title: `${MARK} KTP`, values: { identifier } }));
+
+    expect(await asUser(USER.maya, (db) => intake.draftIdentifier(db, id))).toBe("3275011708900001");
+    await save("3275011708900001");
+    expect((await asUser(USER.maya, (db) => intake.loadIntake(db, id)))?.values.identifier).toMatchObject({ source: "page-text", verified: true });
+    await save("3275011708900002");
+    expect(await asUser(USER.maya, (db) => intake.draftIdentifier(db, id))).toBe("3275011708900002");
+    expect((await asUser(USER.maya, (db) => intake.loadIntake(db, id)))?.values.identifier?.source).toBe("person");
+    await asUser(USER.maya, (db) => intake.discardIntake(db, id));
+  });
+
+  test("somebody who cannot reach the draft cannot open its number", async () => {
+    const id = await draftWith(USER.maya, await photographedCard(), "image/jpeg");
+    await owner()`update intakes set identifier_sealed = ${sealIdentifier("3275011708900001", id)} where id = ${id}`;
+    expect(await asUser(USER.rose, (db) => intake.draftIdentifier(db, id))).toBeNull();
+    await asUser(USER.maya, (db) => intake.discardIntake(db, id));
   });
 });
 

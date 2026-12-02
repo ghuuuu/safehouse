@@ -19,7 +19,6 @@ import {
 } from "../record.server";
 import { reference } from "../reference";
 import { withVault } from "../session.server";
-import { requireStepUp } from "../stepup.server";
 import { longDate } from "../when";
 
 export function meta({ data }: Route.MetaArgs) {
@@ -74,8 +73,9 @@ export async function action({ request, params }: Route.ActionArgs) {
   const intent = String(form.get("intent") ?? "save");
 
   if (intent === "reveal") {
-    return withVault(request, async (db, user) => {
-      await requireStepUp(request, user);
+    // No second password: being signed in is enough to see a number you may
+    // see (owner's decision, 2026-12-02). The reveal is still logged (D14).
+    return withVault(request, async (db) => {
       return { revealed: await revealIdentifier(db, params.documentId) };
     });
   }
@@ -407,7 +407,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
   );
 }
 
-/** The masked number, and the step-up reveal (D14, D35). Its own request, never the page's. */
+/** The masked number, and its logged reveal (D14, D35). Its own request, never the page's. */
 function MaskedNumber({ hasIdentifier }: { hasIdentifier: boolean }) {
   const reveal = useFetcher<{ revealed: string | null }>();
 
@@ -426,7 +426,7 @@ function MaskedNumber({ hasIdentifier }: { hasIdentifier: boolean }) {
         className="btn btn-secondary btn-sm"
         onClick={() => reveal.submit({ intent: "reveal" }, { method: "post" })}
       >
-        {reveal.state === "submitting" ? "Checking…" : "Reveal"}
+        {reveal.state === "submitting" ? "Opening…" : "Reveal"}
       </button>
     </span>
   );
