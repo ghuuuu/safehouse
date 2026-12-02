@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.7.3-amber" alt="Version 0.7.3" />
+  <img src="https://img.shields.io/badge/version-0.8.0-amber" alt="Version 0.8.0" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 License" />
   <img src="https://img.shields.io/badge/node-%3E%3D24-brightgreen" alt="Node >= 24" />
   <img src="https://img.shields.io/badge/database-PostgreSQL%2018-blue" alt="PostgreSQL 18" />

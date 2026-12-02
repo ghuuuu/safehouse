@@ -45,8 +45,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     // Inside the same transaction as the read, and before the bytes exist as
     // a response. If this write fails the download fails with it, which is the
     // only way "every download is recorded" is true rather than aspirational.
+    // `?view` is the record page's viewer: shown inline, logged as a view.
+    const viewing = new URL(request.url).searchParams.has("view");
     await record(db, {
-      action: ACTIONS.documentDownloaded,
+      action: viewing ? ACTIONS.documentViewed : ACTIONS.documentDownloaded,
       subjectType: "document_file",
       subjectId: row.id,
     });
@@ -57,9 +59,11 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       headers: {
         "content-type": row.mime,
         "content-length": String(bytes.length),
-        // `attachment` rather than `inline`: a PDF rendered in the tab is a
-        // PDF the browser may cache, hand to a plugin, or print to a service.
-        "content-disposition": contentDisposition(downloadName(row)),
+        // `attachment` unless viewed on the record page, the owner's call
+        // (2026-12-02): the browser's own viewer, never cached (no-store).
+        "content-disposition": viewing ? "inline" : contentDisposition(downloadName(row)),
+        // Framed only by this vault's own pages.
+        "content-security-policy": "frame-ancestors 'self'",
         // The vault's whole job is to be the only copy that matters.
         "cache-control": "private, no-store, max-age=0",
         "referrer-policy": "no-referrer",

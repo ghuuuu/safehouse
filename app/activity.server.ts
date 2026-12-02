@@ -26,6 +26,8 @@ import type { VaultTransaction } from "./db.server";
 
 export const ACTIONS = {
   documentDownloaded: "document.downloaded",
+  /** A file opened in the record page's viewer: the bytes went out, inline. */
+  documentViewed: "document.viewed",
   documentFiled: "document.filed",
   vaultViewedAs: "vault.viewed-as",
   fieldRevealed: "field.revealed",

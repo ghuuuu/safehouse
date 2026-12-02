@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Form, Link, redirect, useFetcher, useNavigation } from "react-router";
 
 import type { Route } from "./+types/record.$documentId";
@@ -19,6 +20,7 @@ import {
 } from "../record.server";
 import { reference } from "../reference";
 import { withVault } from "../session.server";
+import { stepUpRemaining } from "../stepup.server";
 import { longDate } from "../when";
 
 export function meta({ data }: Route.MetaArgs) {
@@ -61,6 +63,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
     return {
       view,
+      // Whether the pages can be shown here without a trip to /verify first (D4).
+      pagesOpen: (await stepUpRemaining(request, user)) > 0,
       canEdit,
       editing: canEdit && url.searchParams.has("edit"),
       saved: url.searchParams.has("saved"),
@@ -137,7 +141,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 const isDate = (def: FieldDef) => def.type === "date";
 
 export default function RecordScreen({ loaderData, actionData }: Route.ComponentProps) {
-  const { view, canEdit, editing, saved } = loaderData;
+  const { view, pagesOpen, canEdit, editing, saved } = loaderData;
   const here = `/record/${view.document.id}`;
 
   // The reader's notes, which are notes and not facts about the world: the
@@ -179,7 +183,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
         }
       />
 
-      <Page narrow>
+      <Page>
         {!view.document.isCurrent && current ? (
           <p className="sheet px-4 py-3 text-sm md:px-5">
             This is an older version (version {view.document.versionNo}).{" "}
@@ -195,6 +199,9 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
           {view.subcategory ? <><span aria-hidden className="text-gray-400">·</span><span>{view.subcategory}</span></> : null}
           {view.isPrivate ? <span className="stamp stamp-quiet ml-1">Private</span> : null}
         </p>
+
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:items-start">
+        <Viewer pages={view.pages} open={pagesOpen} here={here} title={view.title} />
 
         <section aria-labelledby="what-it-says" className="sheet flex flex-col">
           <div className="flex items-center justify-between gap-4 border-b border-gray-200 px-4 pb-2 pt-4 md:px-5">
@@ -238,7 +245,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
                   const field = def.key;
                   const value = values[field];
                   return (
-                    <div key={field} className="flex flex-col gap-1 border-b border-gray-200 px-4 py-3 md:px-5">
+                    <div key={field} className="grid grid-cols-[minmax(0,9rem)_1fr] items-baseline gap-3 border-b border-gray-200 px-4 py-1.5 md:px-5">
                       <dt className="index text-gray-500">{def.label}</dt>
                       <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         {value ? (
@@ -259,7 +266,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
                   );
                 })}
                 {numberDef || view.document.hasIdentifier ? (
-                  <div className="flex flex-col gap-1 border-b border-gray-200 px-4 py-3 md:px-5">
+                  <div className="grid grid-cols-[minmax(0,9rem)_1fr] items-baseline gap-3 border-b border-gray-200 px-4 py-1.5 md:px-5">
                     <dt className="index text-gray-500">{numberDef?.label ?? "Number"}</dt>
                     <dd>
                       <MaskedNumber hasIdentifier={view.document.hasIdentifier} />
@@ -267,9 +274,9 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
                   </div>
                 ) : null}
                 {shown.some((def) => !values[def.key]) ? (
-                  <div className="flex flex-col gap-1 px-4 py-3 md:px-5">
+                  <div className="flex flex-col gap-0.5 px-4 py-2 md:px-5">
                     <dt className="index text-gray-500">Not recorded</dt>
-                    <dd className="text-gray-600">
+                    <dd className="text-xs text-gray-500">
                       {shown
                         .filter((def) => !values[def.key])
                         .map((def) => def.label)
@@ -282,36 +289,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
           )}
         </section>
 
-        <section aria-labelledby="pages" className="sheet flex flex-col">
-          <div className="flex items-baseline justify-between gap-4 border-b border-gray-200 px-4 pb-2 pt-4 md:px-5">
-            <h2 id="pages" className="text-2xl font-semibold tracking-[-0.02em]">Pages</h2>
-            <span className="text-xs text-gray-500">
-              <span className="font-mono">{view.pages.length}</span> {view.pages.length === 1 ? "page" : "pages"}
-            </span>
-          </div>
-          {view.pages.length === 0 ? (
-            <p className="px-4 py-5 text-sm text-gray-500 md:px-5">
-              Nothing scanned behind this one yet.
-            </p>
-          ) : (
-            <ul className="text-sm">
-              {view.pages.map((page) => (
-                <li
-                  key={page.id}
-                  className="relative flex items-baseline justify-between gap-2 border-b border-gray-200 px-4 py-3 last:border-b-0 hover:bg-gray-50 md:px-5"
-                >
-                  <span className="font-medium">Page <span className="font-mono">{page.pageNo}</span></span>
-                  <span className="flex gap-3 text-xs text-gray-500">
-                    <span><span className="font-mono">{Math.max(1, Math.round(page.byteSize / 1024))}</span> KB</span>
-                    <Link className="row-link btn btn-secondary btn-sm -my-1 no-underline" to={`/file/${page.id}`} reloadDocument>
-                      Open
-                    </Link>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        </div>
 
         {facts.length > 0 ? (
           <section aria-labelledby="insurer" className="sheet flex flex-col">
@@ -404,6 +382,57 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
         </Link>
       </Page>
     </>
+  );
+}
+
+/**
+ * The pages themselves, beside what they say. Each file opens inline in the
+ * browser's own viewer (zoom, page through a PDF, print), which needs no
+ * dependency and draws in colour. Files are flipped with the arrows here;
+ * the frame can go full screen. Opening one is logged like a download (D14).
+ */
+function Viewer({ pages, open, here, title }: { pages: { id: string; pageNo: number; mime: string }[]; open: boolean; here: string; title: string }) {
+  const [at, setAt] = useState(0);
+  const frame = useRef<HTMLDivElement>(null);
+  const page = pages[at];
+
+  return (
+    <section aria-label="The document" className="sheet flex flex-col lg:sticky lg:top-4">
+      {pages.length === 0 ? (
+        <p className="px-4 py-5 text-sm text-gray-500 md:px-5">Nothing scanned behind this one yet.</p>
+      ) : !open ? (
+        <div className="flex flex-col items-start gap-3 px-4 py-6 md:px-5">
+          <p className="text-sm text-gray-600">
+            {pages.length === 1 ? "One page" : `${pages.length} pages`} on file. Your password opens them for a few minutes.
+          </p>
+          <Link className="btn btn-primary btn-sm" to={`/verify?next=${encodeURIComponent(here)}`}>Show the document</Link>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 text-sm">
+            {pages.length > 1 ? (
+              <>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={at === 0} onClick={() => setAt(at - 1)} aria-label="Previous file">‹</button>
+                <span className="text-gray-600">File <span className="font-mono">{at + 1}</span> of <span className="font-mono">{pages.length}</span></span>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={at === pages.length - 1} onClick={() => setAt(at + 1)} aria-label="Next file">›</button>
+              </>
+            ) : null}
+            <span className="ml-auto flex gap-2">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => frame.current?.requestFullscreen?.()}>Full screen</button>
+              <a className="btn btn-secondary btn-sm no-underline" href={`/file/${page.id}`}>Download</a>
+            </span>
+          </div>
+          <div ref={frame} className="bg-gray-100">
+            <iframe
+              key={page.id}
+              src={`/file/${page.id}?view#navpanes=0&view=FitH`}
+              title={`${title}, file ${at + 1}`}
+              className="block h-[70vh] w-full border-0 [:fullscreen_&]:h-screen"
+            />
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
