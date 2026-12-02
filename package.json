@@ -63,7 +63,7 @@
     "vite": "^8.2.2",
     "vitest": "^4.1.11"
   },
-  "version": "0.11.1",
+  "version": "0.11.2",
   "overrides": {
     "@better-auth/core": "1.7.1"
   }
