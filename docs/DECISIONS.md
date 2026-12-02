@@ -1674,6 +1674,12 @@ rather than framing the PDF itself: a phone's browser shows a framed PDF as an
 "Open" button and not the page. A draft's page previews are pictures for the
 same reason.
 
+The viewer first asks `/file/:id?view&count` how many pages there are, so it
+can lay every page out at once (each fetched as it nears the screen) and offer
+what a PDF reader does: continuous or one page at a time, single pages or two
+side by side with or without the cover alone, and a scrubber to drag through a
+long file. The count is not logged; the first page drawn is the logged view.
+
 The one rule is untouched. Every one of these is read inside `withVault`, so
 row-level security decides whether the row exists before any byte is opened.
 

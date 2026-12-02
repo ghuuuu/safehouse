@@ -203,9 +203,9 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
         <div className="@container"><div className="grid gap-4 @4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] @4xl:items-start @4xl:gap-6">
         <DocumentViewer files={view.pages} title={view.title} />
 
-        <section aria-labelledby="what-it-says" className="sheet flex flex-col">
+        <section aria-labelledby="details" className="sheet flex flex-col">
           <div className="flex items-center justify-between gap-4 border-b border-gray-200 px-4 pb-2 pt-4 md:px-5">
-            <h2 id="what-it-says" className="text-2xl font-semibold tracking-[-0.02em]">What it says</h2>
+            <h2 id="details" className="text-2xl font-semibold tracking-[-0.02em]">Details</h2>
             {canEdit && !editing ? (
               <Link className="btn btn-secondary btn-sm" to={`${here}?edit`}>
                 Edit

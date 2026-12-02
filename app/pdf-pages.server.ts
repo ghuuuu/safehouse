@@ -103,3 +103,14 @@ export async function pageForViewing(bytes: Buffer, index: number): Promise<Buff
     document.destroy();
   }
 }
+
+/** How many pages the PDF has, so the viewer can lay them all out and scrub through them. */
+export async function pageCount(bytes: Buffer): Promise<number> {
+  const library = await pdfium();
+  const document = await library.loadDocument(new Uint8Array(bytes));
+  try {
+    return document.getPageCount();
+  } finally {
+    document.destroy();
+  }
+}
