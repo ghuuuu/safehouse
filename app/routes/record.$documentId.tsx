@@ -20,7 +20,6 @@ import {
 } from "../record.server";
 import { reference } from "../reference";
 import { withVault } from "../session.server";
-import { stepUpRemaining } from "../stepup.server";
 import { longDate } from "../when";
 
 export function meta({ data }: Route.MetaArgs) {
@@ -63,8 +62,6 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
     return {
       view,
-      // Whether the pages can be shown here without a trip to /verify first (D4).
-      pagesOpen: (await stepUpRemaining(request, user)) > 0,
       canEdit,
       editing: canEdit && url.searchParams.has("edit"),
       saved: url.searchParams.has("saved"),
@@ -141,7 +138,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 const isDate = (def: FieldDef) => def.type === "date";
 
 export default function RecordScreen({ loaderData, actionData }: Route.ComponentProps) {
-  const { view, pagesOpen, canEdit, editing, saved } = loaderData;
+  const { view, canEdit, editing, saved } = loaderData;
   const here = `/record/${view.document.id}`;
 
   // The reader's notes, which are notes and not facts about the world: the
@@ -200,8 +197,8 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
           {view.isPrivate ? <span className="stamp stamp-quiet ml-1">Private</span> : null}
         </p>
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:items-start">
-        <Viewer pages={view.pages} open={pagesOpen} here={here} title={view.title} />
+        <div className="@container"><div className="grid gap-4 @4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] @4xl:items-start @4xl:gap-6">
+        <Viewer pages={view.pages} title={view.title} />
 
         <section aria-labelledby="what-it-says" className="sheet flex flex-col">
           <div className="flex items-center justify-between gap-4 border-b border-gray-200 px-4 pb-2 pt-4 md:px-5">
@@ -245,7 +242,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
                   const field = def.key;
                   const value = values[field];
                   return (
-                    <div key={field} className="grid grid-cols-[minmax(0,9rem)_1fr] items-baseline gap-3 border-b border-gray-200 px-4 py-1.5 md:px-5">
+                    <div key={field} className="grid grid-cols-[minmax(0,7rem)_1fr] items-baseline gap-3 sm:grid-cols-[minmax(0,9rem)_1fr] border-b border-gray-200 px-4 py-1.5 md:px-5">
                       <dt className="index text-gray-500">{def.label}</dt>
                       <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         {value ? (
@@ -266,7 +263,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
                   );
                 })}
                 {numberDef || view.document.hasIdentifier ? (
-                  <div className="grid grid-cols-[minmax(0,9rem)_1fr] items-baseline gap-3 border-b border-gray-200 px-4 py-1.5 md:px-5">
+                  <div className="grid grid-cols-[minmax(0,7rem)_1fr] items-baseline gap-3 sm:grid-cols-[minmax(0,9rem)_1fr] border-b border-gray-200 px-4 py-1.5 md:px-5">
                     <dt className="index text-gray-500">{numberDef?.label ?? "Number"}</dt>
                     <dd>
                       <MaskedNumber hasIdentifier={view.document.hasIdentifier} />
@@ -289,7 +286,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
           )}
         </section>
 
-        </div>
+        </div></div>
 
         {facts.length > 0 ? (
           <section aria-labelledby="insurer" className="sheet flex flex-col">
@@ -386,52 +383,74 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
 }
 
 /**
- * The pages themselves, beside what they say. Each file opens inline in the
- * browser's own viewer (zoom, page through a PDF, print), which needs no
- * dependency and draws in colour. Files are flipped with the arrows here;
- * the frame can go full screen. Opening one is logged like a download (D14).
+ * The pages themselves, beside what they say. A PDF is drawn on the server a
+ * page at a time as a picture (`/file/:id?view&page=n`), so it shows on a
+ * phone too, where a framed PDF is only an "Open" button. Pages stack and
+ * scroll; the next one is asked for once the last has loaded, and a 404 means
+ * that was the end. Pinch zooms on a phone; the buttons zoom elsewhere.
+ * Opening a file is logged as a view (D14); viewing needs no password.
  */
-function Viewer({ pages, open, here, title }: { pages: { id: string; pageNo: number; mime: string }[]; open: boolean; here: string; title: string }) {
+function Viewer({ pages, title }: { pages: { id: string; pageNo: number; mime: string }[]; title: string }) {
   const [at, setAt] = useState(0);
+  const [zoom, setZoom] = useState(100);
+  const [shown, setShown] = useState(1);
+  const [ended, setEnded] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
   const page = pages[at];
+  const isPdf = page?.mime === "application/pdf";
+  const pick = (next: number) => {
+    setAt(next);
+    setShown(1);
+    setEnded(false);
+  };
+
+  if (!page) {
+    return (
+      <section aria-label="The document" className="sheet">
+        <p className="px-4 py-5 text-sm text-gray-500 md:px-5">Nothing scanned behind this one yet.</p>
+      </section>
+    );
+  }
 
   return (
-    <section aria-label="The document" className="sheet flex flex-col lg:sticky lg:top-4">
-      {pages.length === 0 ? (
-        <p className="px-4 py-5 text-sm text-gray-500 md:px-5">Nothing scanned behind this one yet.</p>
-      ) : !open ? (
-        <div className="flex flex-col items-start gap-3 px-4 py-6 md:px-5">
-          <p className="text-sm text-gray-600">
-            {pages.length === 1 ? "One page" : `${pages.length} pages`} on file. Your password opens them for a few minutes.
-          </p>
-          <Link className="btn btn-primary btn-sm" to={`/verify?next=${encodeURIComponent(here)}`}>Show the document</Link>
-        </div>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 text-sm">
-            {pages.length > 1 ? (
-              <>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={at === 0} onClick={() => setAt(at - 1)} aria-label="Previous file">‹</button>
-                <span className="text-gray-600">File <span className="font-mono">{at + 1}</span> of <span className="font-mono">{pages.length}</span></span>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={at === pages.length - 1} onClick={() => setAt(at + 1)} aria-label="Next file">›</button>
-              </>
-            ) : null}
-            <span className="ml-auto flex gap-2">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => frame.current?.requestFullscreen?.()}>Full screen</button>
-              <a className="btn btn-secondary btn-sm no-underline" href={`/file/${page.id}`}>Download</a>
-            </span>
-          </div>
-          <div ref={frame} className="bg-gray-100">
-            <iframe
-              key={page.id}
-              src={`/file/${page.id}?view#navpanes=0&view=FitH`}
-              title={`${title}, file ${at + 1}`}
-              className="block h-[70vh] w-full border-0 [:fullscreen_&]:h-screen"
+    <section aria-label="The document" className="sheet flex min-w-0 flex-col @4xl:sticky @4xl:top-4">
+      <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 text-sm">
+        {pages.length > 1 ? (
+          <span className="flex items-center gap-1">
+            <button type="button" className="btn btn-secondary btn-sm min-w-9" disabled={at === 0} onClick={() => pick(at - 1)} aria-label="Previous file">‹</button>
+            <span className="px-1 text-gray-600"><span className="font-mono">{at + 1}</span>/<span className="font-mono">{pages.length}</span></span>
+            <button type="button" className="btn btn-secondary btn-sm min-w-9" disabled={at === pages.length - 1} onClick={() => pick(at + 1)} aria-label="Next file">›</button>
+          </span>
+        ) : null}
+        <span className="flex items-center gap-1">
+          <button type="button" className="btn btn-secondary btn-sm min-w-9" disabled={zoom <= 100} onClick={() => setZoom(zoom - 50)} aria-label="Zoom out">−</button>
+          <span className="w-12 text-center font-mono text-gray-600">{zoom}%</span>
+          <button type="button" className="btn btn-secondary btn-sm min-w-9" disabled={zoom >= 300} onClick={() => setZoom(zoom + 50)} aria-label="Zoom in">+</button>
+        </span>
+        <span className="ml-auto flex gap-2">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => frame.current?.requestFullscreen?.()}>Full screen</button>
+          <a className="btn btn-secondary btn-sm no-underline" href={`/file/${page.id}`}>Download</a>
+        </span>
+      </div>
+      <div ref={frame} className="max-h-[75vh] overflow-auto [@media(max-height:520px)]:max-h-[85vh] bg-gray-100 p-2 [:fullscreen&]:max-h-none dark:bg-gray-900">
+        <div className="mx-auto flex flex-col gap-2" style={{ width: `${zoom}%`, maxWidth: `${(zoom / 100) * 40}rem` }}>
+          {Array.from({ length: isPdf ? shown : 1 }, (_, n) => (
+            <img
+              key={`${page.id}-${n}`}
+              src={`/file/${page.id}?view&page=${n}`}
+              alt={`${title}, ${isPdf ? `page ${n + 1}` : `file ${at + 1}`}`}
+              className="block h-auto w-full bg-white shadow-sm"
+              onLoad={() => isPdf && n === shown - 1 && !ended && shown < 50 && setShown(shown + 1)}
+              onError={(e) => {
+                if (n > 0) {
+                  setEnded(true);
+                  setShown(n);
+                } else e.currentTarget.alt = "This file could not be shown. Download it instead.";
+              }}
             />
-          </div>
-        </>
-      )}
+          ))}
+        </div>
+      </div>
     </section>
   );
 }

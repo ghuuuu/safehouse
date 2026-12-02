@@ -7,7 +7,7 @@ import { PDFDocument } from "@cantoo/pdf-lib";
 import sharp from "sharp";
 import { describe, expect, test } from "vitest";
 
-import { MAX_PAGES, pagesAsImages } from "./pdf-pages.server";
+import { MAX_PAGES, pageForViewing, pagesAsImages } from "./pdf-pages.server";
 
 async function pdfOf(sizes: [number, number][]): Promise<Buffer> {
   const pdf = await PDFDocument.create();
@@ -39,6 +39,15 @@ describe("a PDF as pictures", () => {
     const meta = await sharp(poster.png).metadata();
     expect(poster.dpi).toBeLessThan(300);
     expect(meta.width! * meta.height!).toBeLessThanOrEqual(40_000_000);
+  });
+
+  test("a page for the viewer is a 150 dpi colour JPEG, and past the last page there is none", async () => {
+    const pdf = await pdfOf([[595.28, 841.89]]);
+    const meta = await sharp((await pageForViewing(pdf, 0))!).metadata();
+    expect(meta.format).toBe("jpeg");
+    expect(meta.channels).toBe(3);
+    expect(Math.abs(meta.width! - 1240)).toBeLessThanOrEqual(3);
+    expect(await pageForViewing(pdf, 1)).toBeNull();
   });
 
   test("something that is not a PDF is refused", async () => {

@@ -273,7 +273,7 @@ export default function Vault({ loaderData }: Route.ComponentProps) {
                   {document.isPrivate ? <span className="stamp stamp-quiet">Private</span> : null}
                   {document.isCurrent ? null : <span className="stamp stamp-quiet">An older version</span>}
                 </span>
-                <span className="text-gray-500">
+                <span className="col-span-2 text-gray-500 sm:col-span-1">
                   {document.ownerName ?? (
                     // Reachable by a per-record grant, which carries the
                     // document without carrying its owner (D17). Saying so
@@ -283,7 +283,7 @@ export default function Vault({ loaderData }: Route.ComponentProps) {
                   {" · "}
                   <span className="ref">{reference(document.category, document.id)}</span>
                 </span>
-                <span className="flex flex-wrap items-baseline justify-end gap-x-3 justify-self-end text-xs text-gray-600">
+                <span className="col-span-2 flex flex-wrap items-baseline gap-x-3 text-xs text-gray-600 empty:hidden sm:col-span-1 sm:justify-end sm:justify-self-end">
                   {document.expiresOn ? (
                     document.expired ? (
                       <span>expired <span className="font-mono">{longDate(document.expiresOn)}</span></span>
@@ -295,15 +295,6 @@ export default function Vault({ loaderData }: Route.ComponentProps) {
                     <span>
                       <span className="font-mono">{document.olderVersions}</span> older {document.olderVersions === 1 ? "version" : "versions"}
                     </span>
-                  ) : null}
-                  {document.fileId ? (
-                    <Link
-                      className="btn btn-secondary btn-sm relative z-10 -my-1 no-underline"
-                      to={`/file/${document.fileId}`}
-                      reloadDocument
-                    >
-                      Open{document.fileCount > 1 ? ` (${document.fileCount} pages)` : ""}
-                    </Link>
                   ) : null}
                 </span>
               </li>

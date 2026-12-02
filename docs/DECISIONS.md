@@ -1655,3 +1655,24 @@ Worth revisiting deliberately rather than by drift:
 - **Reading a document somewhere else** (D26) — allowed only per document,
   with its own spec, and not built. Revisit when the local reader has been
   lived with long enough to know what it actually fails on.
+
+## D46 — Seeing a document needs no second password; taking a copy does
+
+**Decided by the owner, 2026-12-02.** Three things a reader is shown without
+typing the password again, inside an ordinary signed-in session:
+
+- the full number on a draft, where it has to be checked against the card;
+- a filed record's number, through Reveal;
+- the document itself, in the record page's viewer.
+
+Each is still recorded in the activity log (Reveal and `document.viewed`).
+Downloading the file still asks for the password within the last five minutes
+(D4), and elsewhere the number stays masked until Reveal.
+
+The viewer draws a PDF on the server, one page at a time as a 150 dpi JPEG,
+rather than framing the PDF itself: a phone's browser shows a framed PDF as an
+"Open" button and not the page. A draft's page previews are pictures for the
+same reason.
+
+The one rule is untouched. Every one of these is read inside `withVault`, so
+row-level security decides whether the row exists before any byte is opened.

@@ -292,17 +292,11 @@ function PageRow({ intakeId, page, n, last }: { intakeId: string; page: IntakePa
   return (
     <li className="flex flex-col gap-4 px-4 py-4 sm:flex-row md:px-5">
       <div className="w-full shrink-0 sm:w-56">
-        {page.kind === "photo" ? (
-          <img
-            src={`${src}?view=flat&max=600&v=${version}`}
-            alt={`Page ${n} as it will be filed`}
-            className="w-full rounded-sm border border-gray-300 bg-gray-100"
-          />
-        ) : (
-          <object data={`${src}?v=${version}`} type="application/pdf" className="aspect-[3/4] w-full rounded-sm border border-gray-300 bg-gray-100">
-            <a className="text-sm underline" href={src}>Open page {n}</a>
-          </object>
-        )}
+        <img
+          src={`${src}?view=flat&max=600&v=${version}`}
+          alt={`Page ${n} as it will be filed`}
+          className="w-full rounded-sm border border-gray-300 bg-gray-100"
+        />
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col gap-3">

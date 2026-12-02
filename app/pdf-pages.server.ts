@@ -73,3 +73,30 @@ export async function pagesAsImages(
     document.destroy();
   }
 }
+
+/**
+ * Page `index` as a colour JPEG for the record page's viewer, or null past the
+ * last page. 150 dpi: an A4 page is about 1240 px wide, sharp on a phone and
+ * still zoomable. Drawn here because a phone's browser shows a framed PDF as an
+ * "Open" button, not the page.
+ */
+export async function pageForViewing(bytes: Buffer, index: number): Promise<Buffer | null> {
+  const library = await pdfium();
+  const document = await library.loadDocument(new Uint8Array(bytes));
+  try {
+    if (index < 0 || index >= document.getPageCount()) return null;
+    const page = document.getPage(index);
+    try {
+      const image = await page.render({
+        scale: 150 / 72,
+        colorSpace: "RGBA",
+        render: (raw) => sharp(raw.data, { raw: { width: raw.width, height: raw.height, channels: 4 } }).flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer(),
+      });
+      return Buffer.from(image.data);
+    } finally {
+      page.close();
+    }
+  } finally {
+    document.destroy();
+  }
+}

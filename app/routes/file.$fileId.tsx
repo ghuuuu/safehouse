@@ -8,6 +8,7 @@ import {
 import { ACTIONS, record } from "../activity.server";
 import { withVault } from "../session.server";
 import { requireStepUp } from "../stepup.server";
+import { pageForViewing } from "../pdf-pages.server";
 
 /**
  * How this surface enforces access.
@@ -17,8 +18,8 @@ import { requireStepUp } from "../stepup.server";
  * 1. `withVault` turns the cookie into a named transaction. No cookie, no
  *    transaction, and the request is a redirect before anything else runs.
  * 2. `requireStepUp` demands a password check inside the last few minutes
- *    (D4). It throws a redirect, so a loader that ignored the result would
- *    still not reach the bytes.
+ *    (D4) before a download. It throws a redirect, so a loader that ignored
+ *    the result would still not reach the bytes. Viewing (`?view`) skips it.
  * 3. The row is read inside that transaction, so `document_files_read` decides
  *    whether it exists. A file this person may not see produces no row, and
  *    this route cannot tell that from a file that was never there — which is
@@ -34,7 +35,13 @@ import { requireStepUp } from "../stepup.server";
  */
 export async function loader({ request, params }: Route.LoaderArgs) {
   return withVault(request, async (db, user) => {
-    await requireStepUp(request, user);
+    // `?view` is the record page's viewer. Viewing needs no second password,
+    // the owner's call (2026-12-02); downloading the file still does (D4).
+    const url = new URL(request.url);
+    const viewing = url.searchParams.has("view");
+    const pageNo = Number(url.searchParams.get("page") ?? 0);
+    if (!viewing) await requireStepUp(request, user);
+    if (!Number.isInteger(pageNo) || pageNo < 0) throw new Response("No such page.", { status: 404 });
 
     const row = await findFile(db, params.fileId);
 
@@ -45,19 +52,29 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     // Inside the same transaction as the read, and before the bytes exist as
     // a response. If this write fails the download fails with it, which is the
     // only way "every download is recorded" is true rather than aspirational.
-    // `?view` is the record page's viewer: shown inline, logged as a view.
-    const viewing = new URL(request.url).searchParams.has("view");
-    await record(db, {
-      action: viewing ? ACTIONS.documentViewed : ACTIONS.documentDownloaded,
-      subjectType: "document_file",
-      subjectId: row.id,
-    });
+    // A view is logged once, on its first page, not once per page turned.
+    if (!viewing || pageNo === 0) {
+      await record(db, {
+        action: viewing ? ACTIONS.documentViewed : ACTIONS.documentDownloaded,
+        subjectType: "document_file",
+        subjectId: row.id,
+      });
+    }
 
-    const bytes = await readFileContents(row);
+    let bytes = await readFileContents(row);
+    let mime = row.mime;
+    if (viewing && mime === "application/pdf") {
+      // Drawn as a picture here, page by page, so a phone shows it too.
+      const page = await pageForViewing(bytes, pageNo);
+      if (!page) throw new Response("No such page.", { status: 404 });
+      [bytes, mime] = [page, "image/jpeg"];
+    } else if (viewing && pageNo > 0) {
+      throw new Response("No such page.", { status: 404 });
+    }
 
     return new Response(new Uint8Array(bytes), {
       headers: {
-        "content-type": row.mime,
+        "content-type": mime,
         "content-length": String(bytes.length),
         // `attachment` unless viewed on the record page, the owner's call
         // (2026-12-02): the browser's own viewer, never cached (no-store).

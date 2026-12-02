@@ -27,7 +27,7 @@ import { openFile, sealFile } from "./crypto.server";
 import type { VaultTransaction } from "./db.server";
 import { openIdentifier, sealIdentifier } from "./field-crypto.server";
 import { readPdf, textLayer, type ReadResult } from "./ocr.server";
-import { pagesAsImages } from "./pdf-pages.server";
+import { pageForViewing, pagesAsImages } from "./pdf-pages.server";
 import { PAPER_SIZES, sizesShaped, type PaperSize } from "./paper";
 import {
   buildPdf,
@@ -324,14 +324,14 @@ export async function pagePreview(
   if (!page) return null;
   const bytes = await sourceBytes(db, page.sourceId);
 
+  // A picture either way: a phone shows a framed PDF as an "Open" button.
   if (page.kind === "pdf-page") {
-    const one = await PDFDocument.create();
-    const [copied] = await one.copyPages(await PDFDocument.load(bytes, { updateMetadata: false }), [page.sourcePage]);
-    one.addPage(copied);
-    return { bytes: Buffer.from(await one.save()), type: "application/pdf" };
+    const jpeg = await pageForViewing(bytes, page.sourcePage);
+    return jpeg ? { bytes: jpeg, type: "image/jpeg" } : null;
   }
 
-  const image = view === "flat" ? (await renderImagePage(bytes, page)).bytes : bytes;
+  // Before it has a size there is nothing to flatten onto: show it as taken.
+  const image = view === "flat" && page.size ? (await renderImagePage(bytes, page)).bytes : bytes;
   const out = await sharp(image, { limitInputPixels: 40_000_000 })
     .autoOrient()
     .resize(max, max, { fit: "inside", withoutEnlargement: true })

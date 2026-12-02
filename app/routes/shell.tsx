@@ -112,7 +112,7 @@ export default function Shell({ loaderData }: Route.ComponentProps) {
       </aside>
 
       {/* Room for the tab bar, so it never covers the end of a page. */}
-      <div className="min-w-0 pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-0">
+      <div className="min-w-0 pb-[calc(4.25rem+env(safe-area-inset-bottom))] [@media(max-height:520px)]:pb-[calc(2.75rem+env(safe-area-inset-bottom))] md:pb-0">
         <Outlet />
       </div>
 
@@ -226,7 +226,7 @@ function TabBar({ groups, user }: { groups: { title: string; items: Item[] }[]; 
   const tabs = canFile ? TABS : TABS.map((t) => (t.to === "/upload" ? { to: "/folders", label: "Folders", icon: "folder" as const } : t));
   const tabTargets = new Set(tabs.map((t) => t.to));
   const inMore = groups.some((g) => g.items.some((i) => !tabTargets.has(i.to) && location.pathname.startsWith(i.to)));
-  const tab = "flex h-[4.25rem] flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium no-underline transition-colors";
+  const tab = "flex h-[4.25rem] [@media(max-height:520px)]:h-11 [@media(max-height:520px)]:text-[0px] [@media(max-height:520px)]:gap-0 flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium no-underline transition-colors";
 
   return (
     <nav
@@ -259,7 +259,7 @@ function TabBar({ groups, user }: { groups: { title: string; items: Item[] }[]; 
               More
             </summary>
             <div
-              className="fixed inset-x-2 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] max-h-[70vh] overflow-y-auto rounded-2xl border border-gray-200 bg-[var(--raised)] px-3 py-4 text-gray-900"
+              className="fixed inset-x-2 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] [@media(max-height:520px)]:bottom-[calc(3.25rem+env(safe-area-inset-bottom))] max-h-[70vh] overflow-y-auto rounded-2xl border border-gray-200 bg-[var(--raised)] px-3 py-4 text-gray-900"
               style={{ boxShadow: "var(--shadow-float)" }}
             >
               <div className="flex flex-col gap-4">
