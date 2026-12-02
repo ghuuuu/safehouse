@@ -227,6 +227,16 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* viewport-fit=cover (root.tsx) lets the page reach under a notch or a punch
+   hole, so it is kept clear of them by hand. Zero on a plain screen. The tab
+   bar handles the bottom itself. */
+body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  /* A tap is a tap: no grey flash, and no 300ms wait for a double tap. */
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
 /* The parts of the page the browser draws are dark and honey too. */
 :root {
   /* 17px at the browser's default: every rem-sized word and gap a step up

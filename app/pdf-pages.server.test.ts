@@ -41,12 +41,15 @@ describe("a PDF as pictures", () => {
     expect(meta.width! * meta.height!).toBeLessThanOrEqual(40_000_000);
   });
 
-  test("a page for the viewer is a 150 dpi colour JPEG, and past the last page there is none", async () => {
+  test("a page for the viewer is a colour JPEG at least 2400 px long, and past the last page there is none", async () => {
     const pdf = await pdfOf([[595.28, 841.89]]);
     const meta = await sharp((await pageForViewing(pdf, 0))!).metadata();
     expect(meta.format).toBe("jpeg");
     expect(meta.channels).toBe(3);
-    expect(Math.abs(meta.width! - 1240)).toBeLessThanOrEqual(3);
+    expect(Math.abs(meta.height! - 2400)).toBeLessThanOrEqual(3);
+    // An ID card, 85.6 x 54 mm: drawn big enough to read zoomed in.
+    const card = await sharp((await pageForViewing(await pdfOf([[242.6, 153.1]]), 0))!).metadata();
+    expect(card.width).toBeGreaterThanOrEqual(2390);
     expect(await pageForViewing(pdf, 1)).toBeNull();
   });
 

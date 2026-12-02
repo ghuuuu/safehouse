@@ -4,12 +4,14 @@ import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { twoFactor } from "better-auth/plugins";
+import { passkey } from "@better-auth/passkey";
 import { and, count, eq, isNull, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
 import { requireEnv } from "./config.server";
 import * as schema from "./db/schema";
+import { stepUpRemaining } from "./stepup.server";
 import { forgetTries, spendTry, TOO_MANY_TRIES } from "./tries.server";
 
 /**
@@ -357,6 +359,7 @@ export const auth = betterAuth({
       account: schema.accounts,
       verification: schema.verifications,
       twoFactor: schema.twoFactors,
+      passkey: schema.passkeys,
     },
   }),
 
@@ -375,7 +378,14 @@ export const auth = betterAuth({
   // codes. Turning it on needs the password and a working code, so a stolen
   // session cannot quietly enrol an attacker's phone. Secrets are encrypted by
   // the library before they reach `two_factors`, which only this role can read.
-  plugins: [twoFactor({ issuer: "SafeHouse" })],
+  //
+  // Passkeys (D47): a fingerprint or a face unlocks a key that never leaves
+  // the phone. Bound to this vault's own address, so a passkey made here
+  // answers nowhere else. Adding one needs the password first (below).
+  plugins: [
+    twoFactor({ issuer: "SafeHouse" }),
+    passkey({ rpName: "SafeHouse", rpID: new URL(requireEnv("BETTER_AUTH_URL")).hostname, origin: new URL(requireEnv("BETTER_AUTH_URL")).origin }),
+  ],
 
   emailAndPassword: {
     enabled: true,
@@ -443,6 +453,15 @@ export const auth = betterAuth({
         throw new APIError("FORBIDDEN", {
           message: "Accounts are created by the household administrator.",
         });
+      }
+
+      // A passkey is a way in that outlives the session that made it, so
+      // adding one needs the password in the last few minutes, as 2FA does.
+      // A borrowed, signed-in phone cannot enrol its own fingerprint.
+      if (ctx.path === "/passkey/generate-register-options") {
+        const session = await getSessionFromCtx(ctx);
+        if (session && ctx.request && (await stepUpRemaining(ctx.request, session.user)) > 0) return;
+        throw new APIError("FORBIDDEN", { message: "Type your password first." });
       }
 
       // The same door from the other side. As shipped, anybody may ask for a

@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
 import { Form, Link, redirect, useFetcher, useNavigation } from "react-router";
 
 import type { Route } from "./+types/record.$documentId";
 import { ACTIONS, record as logEvent } from "../activity.server";
 import { findFile, readFileContents } from "../download.server";
+import { DocumentViewer } from "../document-viewer";
 import { CategoryMark } from "../folder-tab";
 import { Icon } from "../icons";
 import { Masthead, Page } from "../masthead";
@@ -198,7 +198,7 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
         </p>
 
         <div className="@container"><div className="grid gap-4 @4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] @4xl:items-start @4xl:gap-6">
-        <Viewer pages={view.pages} title={view.title} />
+        <DocumentViewer files={view.pages} title={view.title} />
 
         <section aria-labelledby="what-it-says" className="sheet flex flex-col">
           <div className="flex items-center justify-between gap-4 border-b border-gray-200 px-4 pb-2 pt-4 md:px-5">
@@ -379,79 +379,6 @@ export default function RecordScreen({ loaderData, actionData }: Route.Component
         </Link>
       </Page>
     </>
-  );
-}
-
-/**
- * The pages themselves, beside what they say. A PDF is drawn on the server a
- * page at a time as a picture (`/file/:id?view&page=n`), so it shows on a
- * phone too, where a framed PDF is only an "Open" button. Pages stack and
- * scroll; the next one is asked for once the last has loaded, and a 404 means
- * that was the end. Pinch zooms on a phone; the buttons zoom elsewhere.
- * Opening a file is logged as a view (D14); viewing needs no password.
- */
-function Viewer({ pages, title }: { pages: { id: string; pageNo: number; mime: string }[]; title: string }) {
-  const [at, setAt] = useState(0);
-  const [zoom, setZoom] = useState(100);
-  const [shown, setShown] = useState(1);
-  const [ended, setEnded] = useState(false);
-  const frame = useRef<HTMLDivElement>(null);
-  const page = pages[at];
-  const isPdf = page?.mime === "application/pdf";
-  const pick = (next: number) => {
-    setAt(next);
-    setShown(1);
-    setEnded(false);
-  };
-
-  if (!page) {
-    return (
-      <section aria-label="The document" className="sheet">
-        <p className="px-4 py-5 text-sm text-gray-500 md:px-5">Nothing scanned behind this one yet.</p>
-      </section>
-    );
-  }
-
-  return (
-    <section aria-label="The document" className="sheet flex min-w-0 flex-col @4xl:sticky @4xl:top-4">
-      <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 text-sm">
-        {pages.length > 1 ? (
-          <span className="flex items-center gap-1">
-            <button type="button" className="btn btn-secondary btn-sm min-w-9" disabled={at === 0} onClick={() => pick(at - 1)} aria-label="Previous file">‹</button>
-            <span className="px-1 text-gray-600"><span className="font-mono">{at + 1}</span>/<span className="font-mono">{pages.length}</span></span>
-            <button type="button" className="btn btn-secondary btn-sm min-w-9" disabled={at === pages.length - 1} onClick={() => pick(at + 1)} aria-label="Next file">›</button>
-          </span>
-        ) : null}
-        <span className="flex items-center gap-1">
-          <button type="button" className="btn btn-secondary btn-sm min-w-9" disabled={zoom <= 100} onClick={() => setZoom(zoom - 50)} aria-label="Zoom out">−</button>
-          <span className="w-12 text-center font-mono text-gray-600">{zoom}%</span>
-          <button type="button" className="btn btn-secondary btn-sm min-w-9" disabled={zoom >= 300} onClick={() => setZoom(zoom + 50)} aria-label="Zoom in">+</button>
-        </span>
-        <span className="ml-auto flex gap-2">
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => frame.current?.requestFullscreen?.()}>Full screen</button>
-          <a className="btn btn-secondary btn-sm no-underline" href={`/file/${page.id}`}>Download</a>
-        </span>
-      </div>
-      <div ref={frame} className="max-h-[75vh] overflow-auto [@media(max-height:520px)]:max-h-[85vh] bg-gray-100 p-2 [:fullscreen&]:max-h-none dark:bg-gray-900">
-        <div className="mx-auto flex flex-col gap-2" style={{ width: `${zoom}%`, maxWidth: `${(zoom / 100) * 40}rem` }}>
-          {Array.from({ length: isPdf ? shown : 1 }, (_, n) => (
-            <img
-              key={`${page.id}-${n}`}
-              src={`/file/${page.id}?view&page=${n}`}
-              alt={`${title}, ${isPdf ? `page ${n + 1}` : `file ${at + 1}`}`}
-              className="block h-auto w-full bg-white shadow-sm"
-              onLoad={() => isPdf && n === shown - 1 && !ended && shown < 50 && setShown(shown + 1)}
-              onError={(e) => {
-                if (n > 0) {
-                  setEnded(true);
-                  setShown(n);
-                } else e.currentTarget.alt = "This file could not be shown. Download it instead.";
-              }}
-            />
-          ))}
-        </div>
-      </div>
-    </section>
   );
 }
 

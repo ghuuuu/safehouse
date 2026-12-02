@@ -76,8 +76,9 @@ export async function pagesAsImages(
 
 /**
  * Page `index` as a colour JPEG for the record page's viewer, or null past the
- * last page. 150 dpi: an A4 page is about 1240 px wide, sharp on a phone and
- * still zoomable. Drawn here because a phone's browser shows a framed PDF as an
+ * last page. Its long side is at least 2400 px (an A4 page at about 200 dpi; an
+ * ID card far more), so it stays sharp zoomed in on a phone; never under
+ * 150 dpi, never over 16 megapixels. Drawn here because a phone's browser shows a framed PDF as an
  * "Open" button, not the page.
  */
 export async function pageForViewing(bytes: Buffer, index: number): Promise<Buffer | null> {
@@ -87,8 +88,10 @@ export async function pageForViewing(bytes: Buffer, index: number): Promise<Buff
     if (index < 0 || index >= document.getPageCount()) return null;
     const page = document.getPage(index);
     try {
+      const { originalWidth: w, originalHeight: h } = page.getOriginalSize();
+      const scale = Math.min(Math.max(150 / 72, 2400 / Math.max(w, h, 1)), Math.sqrt(16_000_000 / Math.max(1, w * h)));
       const image = await page.render({
-        scale: 150 / 72,
+        scale,
         colorSpace: "RGBA",
         render: (raw) => sharp(raw.data, { raw: { width: raw.width, height: raw.height, channels: 4 } }).flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer(),
       });

@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
 import { Form, Link, redirect, useSearchParams } from "react-router";
+
+import { canUsePasskeys, passkeys } from "../passkey-client";
 
 import type { Route } from "./+types/sign-in";
 import { auth, noUsersYet, unlessLocked } from "../auth.server";
@@ -116,8 +119,49 @@ export default function SignIn({ loaderData, actionData }: Route.ComponentProps)
           Sign in
         </button>
       </Form>
+      <PasskeySignIn next={params.get("next") ?? "/"} />
       {import.meta.env.DEV && loaderData.devLogins.length > 0 ? <DevLogins logins={loaderData.devLogins} next={params.get("next") ?? "/"} /> : null}
     </SignedOut>
+  );
+}
+
+/**
+ * Fingerprint or face (D47). The library's client asks the device, posts the
+ * signed answer and gets the session cookie back; then a full page load, so
+ * every loader sees the new session. Shown only where the browser can do it.
+ */
+function PasskeySignIn({ next }: { next: string }) {
+  const [supported, setSupported] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => setSupported(canUsePasskeys()), []);
+  if (!supported) return null;
+
+  async function go() {
+    setBusy(true);
+    setError(null);
+    const res = await passkeys.signIn.passkey();
+    if (res?.error) {
+      setBusy(false);
+      setError("That did not work. Has this device been added under Settings, Security? Otherwise use your password.");
+      return;
+    }
+    window.location.assign(safeNext(next));
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-3 text-xs text-gray-500">
+        <span className="h-px flex-1 bg-gray-200" />
+        or
+        <span className="h-px flex-1 bg-gray-200" />
+      </div>
+      <button type="button" className="btn btn-secondary w-full" onClick={go} disabled={busy}>
+        {busy ? "Waiting for your finger or face…" : "Use fingerprint or face"}
+      </button>
+      {error ? <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p> : null}
+    </div>
   );
 }
 

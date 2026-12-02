@@ -47,7 +47,7 @@ const cookie = createCookie("safehouse_stepup", {
 /** How long this browser has left, in seconds. Zero when it has none. */
 export async function stepUpRemaining(
   request: Request,
-  user: SignedInUser,
+  user: Pick<SignedInUser, "id">,
   now: number = Date.now(),
 ): Promise<number> {
   const value = (await cookie.parse(request.headers.get("cookie"))) as
@@ -85,7 +85,7 @@ export async function requireStepUp(
 
 /** The Set-Cookie header that starts the window. */
 export function grantStepUp(
-  user: SignedInUser,
+  user: Pick<SignedInUser, "id">,
   now: number = Date.now(),
 ): Promise<string> {
   return cookie.serialize({ userId: user.id, at: now } satisfies StepUp);

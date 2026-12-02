@@ -213,6 +213,30 @@ export const twoFactors = pgTable(
   (t) => [index("two_factors_user_idx").on(t.userId)],
 );
 
+/**
+ * Passkeys: fingerprint or face sign-in (0022, D47). A public key and a
+ * counter; the private half never leaves the device. The auth role only.
+ */
+export const passkeys = pgTable(
+  "passkeys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name"),
+    publicKey: text("public_key").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    credentialID: text("credential_id").notNull().unique(),
+    counter: integer("counter").notNull(),
+    deviceType: text("device_type").notNull(),
+    backedUp: boolean("backed_up").notNull(),
+    transports: text("transports"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
+    aaguid: text("aaguid"),
+  },
+  (t) => [index("passkeys_user_idx").on(t.userId)],
+);
+
 /** Short-lived tokens: email verification, password reset. */
 export const verifications = pgTable(
   "verifications",

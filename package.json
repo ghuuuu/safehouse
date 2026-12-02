@@ -26,6 +26,7 @@
     "upgrade": "npm run backup && npm run backup:drill && npm run db:migrate"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.1",
     "@cantoo/pdf-lib": "^2.11.1",
     "@hyzyla/pdfium": "^3.0.0",
     "@react-router/express": "^7.18.2",
@@ -62,5 +63,8 @@
     "vite": "^8.2.2",
     "vitest": "^4.1.11"
   },
-  "version": "0.8.1"
+  "version": "0.9.0",
+  "overrides": {
+    "@better-auth/core": "1.7.1"
+  }
 }

@@ -1,7 +1,10 @@
-import { data, Form, useNavigation, useSearchParams } from "react-router";
+import { useEffect, useState } from "react";
+import { data, Form, useFetcher, useNavigation, useRevalidator, useSearchParams } from "react-router";
 
 import type { Route } from "./+types/settings";
-import { auth, listDevices, MIN_PASSWORD, signOutDevice, unlessLocked } from "../auth.server";
+import { auth, listDevices, MIN_PASSWORD, passwordMatches, signOutDevice, unlessLocked } from "../auth.server";
+import { grantStepUp } from "../stepup.server";
+import { canUsePasskeys, passkeys as passkeyClient, thisDeviceName } from "../passkey-client";
 import { TOO_MANY_TRIES } from "../tries.server";
 import { requireUser, withVault } from "../session.server";
 import { roleLabel } from "../roles";
@@ -57,8 +60,13 @@ export async function loader({ request }: Route.LoaderArgs) {
     lastSeenAt: d.lastSeenAt.toISOString(),
   }));
 
+  // Your own passkeys: the library lists the session's user only. Names and
+  // dates; the public keys stay in the database.
+  const passkeys = ((await auth.api.listPasskeys({ headers: request.headers }).catch(() => [])) as { id: string; name?: string | null; createdAt?: Date | string | null }[])
+    .map((p) => ({ id: p.id, name: p.name ?? "A device", createdAt: p.createdAt ? new Date(p.createdAt).toISOString() : null }));
+
   // Passed down rather than imported: the component cannot import a `.server` module.
-  return { user, twoFactorOn, devices, settings, delivery, notifications, isAdmin: user.role === "admin", minPassword: MIN_PASSWORD };
+  return { user, twoFactorOn, devices, passkeys, settings, delivery, notifications, isAdmin: user.role === "admin", minPassword: MIN_PASSWORD };
 }
 
 /** Passes the library's cookies through, since some of these rotate the session. */
@@ -73,6 +81,7 @@ type Result = {
   ok?: string;
   error?: string;
   setup?: { secret: string; backupCodes: string[] };
+  armed?: boolean;
 };
 
 export async function action({ request }: Route.ActionArgs) {
@@ -125,6 +134,21 @@ export async function action({ request }: Route.ActionArgs) {
     return response.ok
       ? withCookies<Result>({ section: "2fa", ok: "Two-factor is off." }, response)
       : ({ section: "2fa", error: "That is not your password." } satisfies Result);
+  }
+
+  // The password first, as for 2FA: it opens the five-minute window that
+  // `/passkey/generate-register-options` checks for (auth.server.ts).
+  if (intent === "passkey-arm") {
+    const user = await requireUser(request);
+    const answer = await passwordMatches(user.id, field("password"));
+    if (answer === "locked") return { section: "passkey", error: TOO_MANY_TRIES } satisfies Result;
+    if (answer === "wrong") return { section: "passkey", error: "That is not your password." } satisfies Result;
+    return data({ section: "passkey", armed: true } satisfies Result, { headers: { "set-cookie": await grantStepUp(user) } });
+  }
+
+  if (intent === "passkey-remove") {
+    const ok = await auth.api.deletePasskey({ body: { id: field("id") }, headers }).then(() => true, () => false);
+    return { section: "passkey", ...(ok ? { ok: "Removed. That device signs in with the password again." } : { error: "That one is already gone." }) } satisfies Result;
   }
 
   if (intent === "device-out") {
@@ -285,6 +309,8 @@ function SecurityTab({ data, result }: { data: Data; result: Result | undefined 
         <Note result={result} section="2fa" />
       </section>
 
+      <Passkeys list={data.passkeys} />
+
       <section className={panel} aria-labelledby="devices">
         <div className="flex items-baseline justify-between gap-4">
           <h2 id="devices" className={panelHead}>Signed-in devices</h2>
@@ -318,6 +344,80 @@ function SecurityTab({ data, result }: { data: Data; result: Result | undefined 
         ) : null}
       </section>
     </>
+  );
+}
+
+/**
+ * Fingerprint or face sign-in (D47). Your password opens a five-minute window,
+ * then the device asks for the finger or face that will unlock the vault from
+ * now on. A fetcher keeps it on this page: the ceremony runs in the browser.
+ */
+function Passkeys({ list }: { list: Data["passkeys"] }) {
+  const arm = useFetcher<Result>();
+  const remove = useFetcher<Result>();
+  const { revalidate } = useRevalidator();
+  const [supported, setSupported] = useState(true);
+  const [note, setNote] = useState<{ ok?: string; error?: string } | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => setSupported(canUsePasskeys()), []);
+
+  useEffect(() => {
+    if (!arm.data?.armed) return;
+    setAdding(true);
+    setNote(null);
+    passkeyClient.passkey
+      .addPasskey({ name: thisDeviceName() })
+      .then((res) => {
+        if (res?.error) setNote({ error: res.error.message ?? "That did not work. Try again." });
+        else {
+          setNote({ ok: "Done. Next time, choose “Use fingerprint or face” on the sign-in page." });
+          revalidate();
+        }
+      })
+      .finally(() => setAdding(false));
+  }, [arm.data, revalidate]);
+
+  const shown = note ?? (arm.data?.error ? { error: arm.data.error } : remove.data);
+
+  return (
+    <section className={panel} aria-labelledby="passkeys">
+      <h2 id="passkeys" className={panelHead}>Fingerprint or face</h2>
+      <p className="text-sm text-gray-600 max-w-prose">
+        Sign in on this device with its fingerprint, face or screen lock instead of typing the password. Nothing about
+        your finger or face leaves the device.
+      </p>
+      {list.length > 0 ? (
+        <ul className="flex flex-col border-y border-gray-200 text-sm">
+          {list.map((p) => (
+            <li key={p.id} className={deviceRow}>
+              <span className="min-w-0">
+                <span className="font-medium">{p.name}</span>
+                {p.createdAt ? <span className="block text-xs text-gray-500">added <When at={p.createdAt} /></span> : null}
+              </span>
+              <remove.Form method="post">
+                <input type="hidden" name="intent" value="passkey-remove" />
+                <input type="hidden" name="id" value={p.id} />
+                <button className={deviceOut} type="submit" disabled={remove.state !== "idle"}>Remove</button>
+              </remove.Form>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {supported ? (
+        <arm.Form method="post" className="flex flex-col gap-3 text-sm">
+          <input type="hidden" name="intent" value="passkey-arm" />
+          <input className={input} type="password" name="password" autoComplete="current-password" placeholder="Your password, to add this device" aria-label="Password" required />
+          <button className={button} type="submit" disabled={arm.state !== "idle" || adding}>
+            {adding ? "Waiting for your finger or face…" : "Add this device"}
+          </button>
+        </arm.Form>
+      ) : (
+        <p className="text-sm text-gray-500">This browser cannot do it. Try on your phone.</p>
+      )}
+      {shown?.error ? <p role="alert" className="text-sm text-red-700 dark:text-red-400">{shown.error}</p> : null}
+      {shown?.ok ? <p role="status" className="text-sm text-gray-600">{shown.ok}</p> : null}
+    </section>
   );
 }
 

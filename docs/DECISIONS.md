@@ -1676,3 +1676,31 @@ same reason.
 
 The one rule is untouched. Every one of these is read inside `withVault`, so
 row-level security decides whether the row exists before any byte is opened.
+
+## D47 — Fingerprint or face sign-in, through passkeys
+
+**Decided by the owner, 2026-12-02.** A device can be added under Settings,
+Security, and then signs in with its fingerprint, face or screen lock instead
+of the password. It is better-auth's own `passkey` plugin (WebAuthn): the
+device keeps a private key that never leaves it, unlocked by the biometric,
+and the vault stores only the public half (`passkeys`, 0022). Nothing about a
+finger or a face reaches the server.
+
+- **Adding a device needs the password** in the last five minutes, the same
+  window as D4, checked in `auth.server.ts` before the library will even
+  generate the options. A passkey outlives the session that made it, so a
+  borrowed, signed-in phone must not be able to enrol its owner's way in.
+- **A passkey sign-in skips the 2FA code.** A passkey is already two things,
+  the device and the finger or face, which is what the code was standing in
+  for.
+- **Bound to this vault's address** (`rpID` is the host of
+  `BETTER_AUTH_URL`). Changing the address strands every passkey; people sign
+  in with the password and add the device again.
+- **The table is a credential:** the auth role only, like `two_factors`.
+- **Pinned to better-auth 1.7.1** with an `overrides` entry for
+  `@better-auth/core`. The library's later 1.7 releases change the `accounts`
+  table (`issuer`), which is an upgrade of its own, not part of this.
+
+The installable app (manifest, icons, offline page) belongs here too: its
+service worker serves only `offline.html` when the vault cannot be reached
+and caches nothing the vault sends.

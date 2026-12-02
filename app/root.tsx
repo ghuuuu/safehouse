@@ -93,7 +93,13 @@ function Waiting() {
   return <div aria-hidden className="loading-rule" data-busy={idle ? undefined : ""} />;
 }
 
-export const links: Route.LinksFunction = () => [{ rel: "icon", href: "/favicon.svg", type: "image/svg+xml" }];
+export const links: Route.LinksFunction = () => [
+  { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+  // Installed to a home screen (an app of its own, with a splash screen made
+  // from these): public/manifest.webmanifest.
+  { rel: "manifest", href: "/manifest.webmanifest" },
+  { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" },
+];
 
 // Fonts are not loaded from a third party. A private vault should not tell
 // anyone else's server which pages the household is opening.
@@ -104,7 +110,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <html lang="en">
       <head>
         <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        {/* No maximum-scale: pinching to zoom is never taken away. */}
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="theme-color" content="#0f1013" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+        <meta name="apple-mobile-web-app-title" content="SafeHouse" />
         <Meta />
         <Links />
       </head>
@@ -117,7 +129,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * The offline page's worker (public/sw.js), in a built vault only: the dev
+ * server's modules must never be served from a stale worker. It caches no
+ * vault response, ever.
+ */
+function useOfflinePage() {
+  useEffect(() => {
+    if (import.meta.env.PROD && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }, []);
+}
+
 export default function App({ loaderData }: Route.ComponentProps) {
+  useOfflinePage();
   return (
     <>
       <Waiting />

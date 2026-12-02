@@ -71,7 +71,7 @@ describe("the sign-in role cannot read the vault", () => {
 });
 
 describe("the vault role cannot read credentials", () => {
-  test.each(["accounts", "sessions", "verifications", "two_factors"])(
+  test.each(["accounts", "sessions", "verifications", "two_factors", "passkeys"])(
     "%s is out of reach, policy or no policy",
     async (table) => {
       const error = await refusal(() =>
