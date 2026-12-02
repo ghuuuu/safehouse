@@ -1674,7 +1674,9 @@ rather than framing the PDF itself: a phone's browser shows a framed PDF as an
 "Open" button and not the page. A draft's page previews are pictures for the
 same reason.
 
-The viewer first asks `/file/:id?view&count` how many pages there are, so it
+The viewer first asks `/file/:id?view&count` for each page's shape (the PDF page
+size, or the image's size as EXIF turns it), so a card is laid out as a card
+before its picture arrives rather than stretched into an A4 box, and so it
 can lay every page out at once (each fetched as it nears the screen) and offer
 what a PDF reader does: continuous or one page at a time, single pages or two
 side by side with or without the cover alone, and a scrubber to drag through a

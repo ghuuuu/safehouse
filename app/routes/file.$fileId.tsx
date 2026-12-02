@@ -8,7 +8,7 @@ import {
 import { ACTIONS, record } from "../activity.server";
 import { withVault } from "../session.server";
 import { requireStepUp } from "../stepup.server";
-import { pageCount, pageForViewing } from "../pdf-pages.server";
+import { pageForViewing, pageShapes } from "../pdf-pages.server";
 
 /**
  * How this surface enforces access.
@@ -53,7 +53,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     // a response. If this write fails the download fails with it, which is the
     // only way "every download is recorded" is true rather than aspirational.
     // A view is logged once, on its first page, not once per page turned.
-    // `?view&count` only asks how many pages; the first page drawn logs the view.
+    // `?view&count` only asks how many pages and their shapes; the first page drawn logs the view.
     const counting = viewing && url.searchParams.has("count");
     if (!viewing || (pageNo === 0 && !counting)) {
       await record(db, {
@@ -66,8 +66,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     let bytes = await readFileContents(row);
     let mime = row.mime;
     if (counting) {
-      const pages = mime === "application/pdf" ? await pageCount(bytes) : 1;
-      return Response.json({ pages }, { headers: { "cache-control": "private, no-store, max-age=0" } });
+      const shapes = await pageShapes(bytes, mime);
+      return Response.json({ pages: shapes.length, shapes }, { headers: { "cache-control": "private, no-store, max-age=0" } });
     }
     if (viewing && mime === "application/pdf") {
       // Drawn as a picture here, page by page, so a phone shows it too.

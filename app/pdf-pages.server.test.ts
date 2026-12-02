@@ -7,7 +7,7 @@ import { PDFDocument } from "@cantoo/pdf-lib";
 import sharp from "sharp";
 import { describe, expect, test } from "vitest";
 
-import { MAX_PAGES, pageCount, pageForViewing, pagesAsImages } from "./pdf-pages.server";
+import { MAX_PAGES, pageForViewing, pageShapes, pagesAsImages } from "./pdf-pages.server";
 
 async function pdfOf(sizes: [number, number][]): Promise<Buffer> {
   const pdf = await PDFDocument.create();
@@ -57,7 +57,12 @@ describe("a PDF as pictures", () => {
     await expect(pagesAsImages(Buffer.from("not a pdf"))).rejects.toThrow();
   });
 
-  test("the page count is what the viewer scrubs through", async () => {
-    expect(await pageCount(await pdfOf([[200, 200], [200, 200], [300, 200]]))).toBe(3);
+  test("each page's shape is known before it is drawn, so a card is not laid out as a sheet", async () => {
+    expect(await pageShapes(await pdfOf([[200, 200], [242.6, 153.1]]), "application/pdf")).toEqual([1, expect.closeTo(1.585, 2)]);
+    const photo = await sharp({ create: { width: 300, height: 200, channels: 3, background: "#fff" } }).jpeg().toBuffer();
+    expect(await pageShapes(photo, "image/jpeg")).toEqual([1.5]);
+    // Shot sideways: EXIF turns it upright on screen, so it is taller than wide.
+    const turned = await sharp(photo).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    expect(await pageShapes(turned, "image/jpeg")).toEqual([200 / 300]);
   });
 });

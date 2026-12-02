@@ -23,28 +23,26 @@ function rowsOf(count: number, spread: View["spread"]): number[][] {
   return rows;
 }
 
-/** How many pages the file has: asked of the server for a PDF, which is the only kind with more than one. */
-function usePageCount(file: File | undefined) {
-  const [count, setCount] = useState<number | null>(null);
-  const id = file?.id;
-  const isPdf = file?.mime === "application/pdf";
+/**
+ * Each page's width over its height, asked of the server before any picture
+ * is drawn, so a card is laid out as a card from the start and a PDF knows its
+ * page count. Null until the answer comes; one A4 page if it never does.
+ */
+function usePageShapes(id: string | undefined) {
+  const [shapes, setShapes] = useState<number[] | null>(null);
   useEffect(() => {
     if (!id) return;
-    if (!isPdf) {
-      setCount(1);
-      return;
-    }
-    setCount(null);
+    setShapes(null);
     let live = true;
     fetch(`/file/${id}?view&count`)
-      .then((r) => (r.ok ? (r.json() as Promise<{ pages: number }>) : { pages: 1 }))
-      .then((d) => live && setCount(Math.max(1, d.pages)))
-      .catch(() => live && setCount(1));
+      .then((r) => (r.ok ? (r.json() as Promise<{ shapes: number[] }>) : { shapes: [A4] }))
+      .then((d) => live && setShapes(d.shapes.length ? d.shapes : [A4]))
+      .catch(() => live && setShapes([A4]));
     return () => {
       live = false;
     };
-  }, [id, isPdf]);
-  return count;
+  }, [id]);
+  return shapes;
 }
 
 /**
@@ -63,10 +61,11 @@ export function DocumentViewer({ files, title }: { files: File[]; title: string 
   const navigate = useNavigate();
   const open = location.hash === OPEN;
   const file = files[at];
-  const count = usePageCount(file);
-  // Each page's width over height once seen, so one-at-a-time can fit it to the screen.
+  const shapes = usePageShapes(file?.id);
+  const count = shapes?.length ?? null;
+  // Each page's width over height: as drawn once seen, as the server said before.
   const [aspects, setAspects] = useState<Record<string, number>>({});
-  const aspectOf = (n: number) => aspects[`${file?.id}:${n}`];
+  const aspectOf = (n: number) => aspects[`${file?.id}:${n}`] ?? shapes?.[n];
   const onAspect = (n: number, a: number) => setAspects((s) => (s[`${file.id}:${n}`] === a ? s : { ...s, [`${file.id}:${n}`]: a }));
 
   const close = () => {
@@ -109,7 +108,7 @@ export function DocumentViewer({ files, title }: { files: File[]; title: string 
         className="block max-h-[75vh] cursor-zoom-in overflow-auto bg-gray-100 p-2 text-left [@media(max-height:520px)]:max-h-[85vh] dark:bg-gray-900"
       >
         <div className="mx-auto max-w-[40rem]">
-          <Pages key={file.id} file={file} title={title} at={at} rows={rowsOf(count ?? 1, "one")} first={0} spread="one" aspectOf={aspectOf} onAspect={onAspect} />
+          {count ? <Pages key={file.id} file={file} title={title} at={at} rows={rowsOf(count, "one")} first={0} spread="one" aspectOf={aspectOf} onAspect={onAspect} /> : null}
         </div>
       </div>
 
@@ -166,8 +165,9 @@ function Pages({
                     loading={n < 2 ? "eager" : "lazy"}
                     alt={`${title}, ${isPdf ? `page ${n + 1}` : `file ${at + 1}`}`}
                     draggable={false}
-                    className="block h-auto w-full select-none bg-white shadow-sm"
-                    style={a ? undefined : { aspectRatio: String(A4) }}
+                    // Its own shape always wins (`auto`); the known one holds the space until it arrives. Never stretched.
+                    className="block h-auto w-full select-none bg-white object-contain shadow-sm"
+                    style={{ aspectRatio: `auto ${a ?? A4}` }}
                     onLoad={(e) => onAspect(n, e.currentTarget.naturalWidth / Math.max(1, e.currentTarget.naturalHeight))}
                     onError={(e) => (e.currentTarget.alt = "This page could not be shown. Download the file instead.")}
                   />

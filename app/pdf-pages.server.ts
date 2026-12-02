@@ -104,12 +104,28 @@ export async function pageForViewing(bytes: Buffer, index: number): Promise<Buff
   }
 }
 
-/** How many pages the PDF has, so the viewer can lay them all out and scrub through them. */
-export async function pageCount(bytes: Buffer): Promise<number> {
+/**
+ * Each page's width over its height, so the viewer can lay pages out at their
+ * real shape before their pictures arrive: a PDF's page sizes, or an image's
+ * size turned as its EXIF orientation turns it on screen. Reads no pixels.
+ */
+export async function pageShapes(bytes: Buffer, mime: string): Promise<number[]> {
+  if (mime !== "application/pdf") {
+    const { width = 1, height = 1, orientation = 1 } = await sharp(bytes).metadata();
+    return [orientation >= 5 ? height / width : width / height];
+  }
   const library = await pdfium();
   const document = await library.loadDocument(new Uint8Array(bytes));
   try {
-    return document.getPageCount();
+    return Array.from({ length: document.getPageCount() }, (_, i) => {
+      const page = document.getPage(i);
+      try {
+        const { originalWidth: w, originalHeight: h } = page.getOriginalSize();
+        return w / Math.max(1, h);
+      } finally {
+        page.close();
+      }
+    });
   } finally {
     document.destroy();
   }
