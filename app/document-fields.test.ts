@@ -104,6 +104,50 @@ Berlaku Hingga : SEUMUR HIDUP`;
   });
 });
 
+describe("reading a real phone photo's mistakes", () => {
+  // Fictional values in the shape a real KTP photo read in: psm 1 first, then
+  // psm 4 of the same page. The photo's own column (where and when the card was
+  // issued) runs into the Pekerjaan line, and labels lose letters.
+  const text = `PROVINSI JAWA TENGAH
+KOTA CONTOHSARI
+NIK : 3374011708900001
+Nama : BUDI FIKTIF SANTOSO
+Tempat/TgiLahir - MAGELANG, 17-08-1990
+Jenis kelamin : LAKI-LAKI Gol. Darah O
+Alamat - JL MAWAR 12
+RTRW : 003/004
+Kecamatan : CANDISARI
+Agama : KRISTEN
+Status Perkawinart KAWIN v
+Pekerjaan : PEGAWAI NEGERI KOTA CONTOHSARI
+mm_ . 05-03-2019
+Hingga : SEUMUR HIDUP
+
+Jeniskelamin — : LAKI-LAKI Gol. Darah O
+Kewarganegaraan: WNI 05032019
+Berlaku Hingga : SEUMUR HIDUP`;
+  const read = Object.fromEntries(readKind("KTP", text, new Date("2026-12-01T00:00:00Z")).map((p) => [p.field, p.value]));
+
+  test("misread labels still find their lines", () => {
+    expect(read).toMatchObject({
+      "detail.tempat_lahir": "MAGELANG",
+      "detail.alamat": "JL MAWAR 12",
+      "detail.rt_rw": "003/004",
+      "detail.status_perkawinan": "KAWIN",
+      "detail.kewarganegaraan": "WNI",
+      "detail.berlaku_hingga": "SEUMUR HIDUP",
+    });
+  });
+
+  test("the issuing city is split off the occupation, and the date under it is the issue date", () => {
+    expect(read).toMatchObject({
+      "detail.pekerjaan": "PEGAWAI NEGERI",
+      place_of_issue: "KOTA CONTOHSARI",
+      issued_on: "2019-03-05",
+    });
+  });
+});
+
 test("other Indonesian cards: numbers found by their labels, letters a camera confuses fixed", () => {
   expect(readKind("Kartu BPJS Kesehatan", "No. Kartu : 0001234S67890").find((p) => p.field === "identifier")?.value).toBe("0001234567890");
   expect(readKind("NPWP", "NPWP : 12.345.678.9-012.345").find((p) => p.field === "identifier")?.value).toBe("123456789012345");

@@ -32,7 +32,8 @@ export const DETAIL = "detail.";
 export const isDetailKey = (key: string) => /^detail\.[a-z0-9_]{1,40}$/.test(key);
 
 /** `Label : value` on one line, forgiving what a photo does to the colon. */
-const line = (label: string) => new RegExp(`${label}\\s*[:;=]?\\s*([^\\n]+)`, "i");
+const SEP = "[\\s:;=\\-–—]*";
+const line = (label: string) => new RegExp(`${label}${SEP}([^\\n]+)`, "i");
 const DATE = "(\\d{1,2}\\s*[-./]\\s*\\d{1,2}\\s*[-./]\\s*\\d{4})";
 const dateAfter = (label: string) => new RegExp(`${label}\\s*[:;=]?\\s*${DATE}`, "i");
 
@@ -52,12 +53,12 @@ const d = (name: string, label: string, more: Omit<FieldDef, "key" | "label"> = 
 /** Shared pieces of Indonesian identity papers. */
 const id = {
   nama: d("nama", "Nama", { read: line("Nama") }),
-  tempatLahir: d("tempat_lahir", "Tempat lahir", { read: /Tempat\s*\/?\s*T[gq]l\.?\s*Lahir\s*[:;=]?\s*([^,\n]+),/i }),
+  tempatLahir: d("tempat_lahir", "Tempat lahir", { read: new RegExp(`Tempat\\s*\\/?\\s*T[gq][l1i|]\\.?\\s*Lahir${SEP}([^,\\n]+?)[\\s,.]*\\d{1,2}\\s*[-./]`, "i") }),
   tanggalLahir: d("tanggal_lahir", "Tanggal lahir", { type: "date", read: new RegExp(`Lahir[^\\n]*?${DATE}`, "i") }),
-  jenisKelamin: d("jenis_kelamin", "Jenis kelamin", { options: ["LAKI-LAKI", "PEREMPUAN"], read: /Jenis\s*Kelamin\s*[:;=]?\s*(LAKI[\s-]*LAKI|PEREMPUAN)/i }),
+  jenisKelamin: d("jenis_kelamin", "Jenis kelamin", { options: ["LAKI-LAKI", "PEREMPUAN"], read: /Jenis\s*Kelamin[^\n]*?(LAKI[\s-]*LAKI|PEREMPUAN)/i }),
   golDarah: d("golongan_darah", "Golongan darah", { options: ["A", "B", "AB", "O", "-"], read: /Gol\.?\s*Darah\s*[:;=]?\s*(AB|A|B|O|-)\b/i }),
   alamat: d("alamat", "Alamat", { read: line("Alamat") }),
-  rtRw: d("rt_rw", "RT/RW", { read: /RT\s*\/\s*RW\s*[:;=]?\s*(\d{1,3}\s*\/\s*\d{1,3})/i }),
+  rtRw: d("rt_rw", "RT/RW", { read: /RT\s*\/?\s*RW[^\n\d]*(\d{1,3}\s*\/\s*\d{1,3})/i }),
   kelDesa: d("kel_desa", "Kelurahan/Desa", { read: /(?:Kel\s*\/?\s*Desa|Desa\s*\/?\s*Kelurahan)\s*[:;=]?\s*([^\n]+)/i }),
   kecamatan: d("kecamatan", "Kecamatan", { read: line("Kecamatan") }),
   kabKota: d("kabupaten_kota", "Kabupaten/Kota", { read: /^\s*((?:KABUPATEN|KOTA)\s+[^\n]+)/im }),
@@ -65,10 +66,11 @@ const id = {
   agama: d("agama", "Agama", { options: ["ISLAM", "KRISTEN", "KATOLIK", "HINDU", "BUDDHA", "KONGHUCU"], read: line("Agama") }),
   perkawinan: d("status_perkawinan", "Status perkawinan", {
     options: ["BELUM KAWIN", "KAWIN", "CERAI HIDUP", "CERAI MATI"],
-    read: /Status\s*Perkawinan\s*[:;=]?\s*(BELUM\s*KAWIN|KAWIN|CERAI\s*HIDUP|CERAI\s*MATI)/i,
+    read: /Status\s*Perkawina\w*[^\n]*?(BELUM\s*KAWIN|KAWIN|CERAI\s*HIDUP|CERAI\s*MATI)/i,
   }),
-  pekerjaan: d("pekerjaan", "Pekerjaan", { read: line("Pekerjaan") }),
-  kewarganegaraan: d("kewarganegaraan", "Kewarganegaraan", { options: ["WNI", "WNA"], read: /Kewarganegaraan\s*[:;=]?\s*(WNI|WNA)/i }),
+  // A KTP prints the issuing city beside this line, and a photo reads it as one line.
+  pekerjaan: d("pekerjaan", "Pekerjaan", { read: new RegExp(`Pekerjaan${SEP}([^\\n]+?)(?:\\s+(?:KOTA|KABUPATEN)\\s[^\\n]*)?$`, "im") }),
+  kewarganegaraan: d("kewarganegaraan", "Kewarganegaraan", { options: ["WNI", "WNA"], read: /Kewarga\w*[^\n]*?\b(WNI|WNA)\b/i }),
 };
 const NIK = number("NIK", /N[I1l|]K\s*[:;=]?\s*([0-9OoIlSB| ]{16,22})/, [16]);
 const berlaku = (label = "Berlaku sampai") => as(core.expires, label, dateAfter("Berlaku\\s*(?:s\\.?\\s*\\/?\\s*d\\.?|sampai|hingga)"));
@@ -121,9 +123,10 @@ export const KIND_FIELDS: Record<string, FieldDef[]> = {
     id.perkawinan,
     id.pekerjaan,
     id.kewarganegaraan,
-    d("berlaku_hingga", "Berlaku hingga", { options: ["SEUMUR HIDUP"], read: line("Berlaku\\s*Hingga") }),
-    as(core.place, "Diterbitkan di"),
-    as(core.issued, "Tanggal terbit"),
+    d("berlaku_hingga", "Berlaku hingga", { options: ["SEUMUR HIDUP"], read: line("(?:Berlaku\\s*)?Hingga") }),
+    as(core.place, "Diterbitkan di", /Pekerjaan[^\n]*?\s((?:KOTA|KABUPATEN)\s[^\n]+)/i),
+    // Printed under the city: on the Kewarganegaraan line, or alone below Pekerjaan.
+    as(core.issued, "Tanggal terbit", new RegExp(`(?:Kewarga\\w*|Pekerjaan[^\\n]*\\n)[^\\n]*?${DATE}`, "i")),
   ],
   "Kartu Keluarga (KK)": [
     number("Nomor KK", /\bNo\.?\s*[:;=]?\s*([0-9OoIlSB|| ]{16,22})/, [16]),
@@ -329,7 +332,7 @@ export function indonesianDate(raw: string): string | null {
 
 /** A read line, tidied: no leading colon, no run of spaces, no trailing scraps. */
 function tidy(raw: string): string {
-  return raw.replace(/^[\s:;=]+/, "").replace(/\s{2,}.*$/, "").replace(/[|_~]+/g, "").trim().slice(0, 120);
+  return raw.replace(/^[\s:;=\-–—]+/, "").replace(/\s{2,}.*$/, "").replace(/[|_~]+/g, "").trim().slice(0, 120);
 }
 
 /**

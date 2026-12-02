@@ -272,7 +272,14 @@ function flatten(fields: Record<string, unknown>): Record<string, string> {
  * never touched.
  */
 export async function readPageText(image: Buffer): Promise<string> {
-  return (await tesseract(image, { psm: "1" })).trim();
+  // A second pass that reads each line as one line (psm 4) catches what the
+  // first split apart: on a real KTP photo, Kewarganegaraan and Berlaku Hingga
+  // lost their labels in psm 1 and kept them in psm 4. Fields take the first
+  // match, so psm 1 still wins wherever it read a line.
+  // ponytail: doubles reading time per photo; drop the pass if pages get slow.
+  const first = (await tesseract(image, { psm: "1" })).trim();
+  const second = (await tesseract(image, { psm: "4" }).catch(() => "")).trim();
+  return second ? `${first}\n\n${second}` : first;
 }
 
 /**
