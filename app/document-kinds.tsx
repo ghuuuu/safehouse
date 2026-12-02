@@ -86,7 +86,7 @@ export function ownerOptions(owners: { id: string; displayName: string; kind: st
   return owners.map((o) => ({ value: o.id, label: o.displayName, hint: o.kind === "person" ? undefined : o.kind }));
 }
 
-const KIND_OPTIONS =CATEGORIES.flatMap((c) =>
+export const KIND_OPTIONS = CATEGORIES.flatMap((c) =>
   DOCUMENT_KINDS[c].map((kind) => ({ value: kind, label: kind, group: categoryName(c) })),
 );
 

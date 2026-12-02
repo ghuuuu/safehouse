@@ -3,7 +3,10 @@ import { Link } from "react-router";
 import { sql } from "drizzle-orm";
 
 import type { Route } from "./+types/bulk";
-import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_BYTES, untitled, type Category } from "../documents";
+import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_BYTES, categoryName, type Category } from "../documents";
+import { Combobox } from "../combobox";
+import { KIND_OPTIONS, categoryFor, ownerOptions } from "../document-kinds";
+import { kindFromName } from "../kind-detect";
 import { Masthead, Page } from "../masthead";
 import { withVault } from "../session.server";
 
@@ -19,7 +22,8 @@ type OwnerOption = { id: string; displayName: string; kind: string };
  * The owner list is policy-filtered like /upload's, which is presentation. The
  * decision is made per file in `bulk.file.ts`, where `records_write` refuses an
  * owner the filer cannot see. Nothing is sent until every file has an owner
- * and a category, and file names are never sent as titles.
+ * and a category. A file's name is read in the browser only to guess what
+ * kind of paper it is ("KTP Budi.jpg" is a KTP); the name is never sent.
  */
 export async function loader({ request }: Route.LoaderArgs) {
   return withVault(request, async (db, user) => {
@@ -41,6 +45,8 @@ type Row = {
   ownerId: string;
   category: Category;
   title: string;
+  /** "What is it?" was guessed from the file name, not typed. */
+  guessed: boolean;
   status: Status;
   message?: string;
   intakeId?: string;
@@ -64,14 +70,18 @@ export default function Bulk({ loaderData }: Route.ComponentProps) {
     const start = rows.length ? Math.max(...rows.map((r) => r.key)) + 1 : 0;
     setRows([
       ...rows,
-      ...[...files].map((file, i) => ({
-        key: start + i,
-        file,
-        ownerId: allOwner,
-        category: (allCategory || "general") as Category,
-        title: "",
-        status: "waiting" as const,
-      })),
+      ...[...files].map((file, i) => {
+        const guess = kindFromName(file.name);
+        return {
+          key: start + i,
+          file,
+          ownerId: allOwner,
+          category: (guess?.category ?? (allCategory || "general")) as Category,
+          title: guess?.title ?? "",
+          guessed: Boolean(guess),
+          status: "waiting" as const,
+        };
+      }),
     ]);
   };
 
@@ -80,6 +90,8 @@ export default function Bulk({ loaderData }: Route.ComponentProps) {
 
   // ponytail: one file at a time. Parallel requests would be faster and would
   // also run several Tesseract reads at once on a small home server.
+  const ownerChoices = ownerOptions(owners);
+
   const fileAll = async () => {
     setRunning(true);
     for (const row of waiting) {
@@ -134,7 +146,8 @@ export default function Bulk({ loaderData }: Route.ComponentProps) {
 
       <Page>
         <p className="-mb-2 max-w-prose text-base text-gray-700">
-          Pick the files, say whose each one is and what kind, then send them. Each is encrypted, read for
+          Pick the files and say whose each one is. What each one is gets guessed from its file name, or from
+          what is printed on it once read; change any guess. Each is encrypted, read for
           dates and numbers, and waits under Unfinished until somebody checks it and files it as a PDF. Up to{" "}
           <span className="font-mono">{MB}</span> MB each, PDF or a photo.
         </p>
@@ -158,20 +171,15 @@ export default function Bulk({ loaderData }: Route.ComponentProps) {
           <>
             <fieldset disabled={running} className="sheet flex flex-wrap items-end gap-3 p-4 text-sm md:px-5">
               <legend className="index px-1 text-gray-500">Apply to every file not yet filed</legend>
-              <label className="flex flex-col gap-1.5 font-medium">
+              <div className="flex w-full flex-col gap-1.5 font-medium sm:w-72">
                 Whose
-                <select value={allOwner} onChange={(e) => setAllOwner(e.target.value)} className="field w-auto font-normal">
-                  <option value="">—</option>
-                  {owners.map((o) => (
-                    <option key={o.id} value={o.id}>{o.displayName}{o.kind === "person" ? "" : ` (${o.kind})`}</option>
-                  ))}
-                </select>
-              </label>
+                <Combobox name="allOwner" label="Whose, for every file" placeholder="Search a person or business" options={ownerChoices} onPick={(o) => setAllOwner(o.value)} />
+              </div>
               <label className="flex flex-col gap-1.5 font-medium">
-                Kind
-                <select value={allCategory} onChange={(e) => setAllCategory(e.target.value as Category)} className="field w-auto font-normal capitalize">
-                  <option value="">—</option>
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                Where it belongs
+                <select value={allCategory} onChange={(e) => setAllCategory(e.target.value as Category)} className="field w-auto font-normal">
+                  <option value="">— as guessed</option>
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{categoryName(c)}</option>)}
                 </select>
               </label>
               <button
@@ -191,97 +199,93 @@ export default function Bulk({ loaderData }: Route.ComponentProps) {
               </button>
             </fieldset>
 
-            <div className="sheet overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200 text-left text-gray-500">
-                    <th className="index px-3 pb-2 pt-4 md:pl-5">File (not stored)</th>
-                    <th className="index px-3 pb-2 pt-4">Whose</th>
-                    <th className="index px-3 pb-2 pt-4">Kind</th>
-                    <th className="index px-3 pb-2 pt-4">Called</th>
-                    <th className="index px-3 pb-2 pt-4">Outcome</th>
-                    <th className="px-3 pb-2 pt-4 md:pr-5" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => {
-                    const locked = running || row.status === "filed" || row.status === "filing";
-                    return (
-                      <tr key={row.key} className="border-b border-gray-200 align-top last:border-b-0">
-                        <td className="max-w-48 truncate px-3 py-3 font-semibold md:pl-5" title={row.file.name}>
-                          {row.file.name}
-                          <span className="block font-mono text-xs font-normal text-gray-500">
-                            {Math.max(1, Math.round(row.file.size / 1024))} KB
+            {/* Rows, not a table: a scrolling table would clip the search lists. Stacked on a phone. */}
+            <div className="sheet">
+              <div className="hidden border-b border-gray-200 px-5 pb-2 pt-4 text-left text-gray-500 xl:grid xl:grid-cols-[minmax(7rem,1fr)_minmax(9rem,1fr)_minmax(10rem,1.2fr)_8.5rem_7.5rem_auto] xl:gap-3">
+                <span className="index">File (not stored)</span>
+                <span className="index">Whose</span>
+                <span className="index">What is it</span>
+                <span className="index">Where it belongs</span>
+                <span className="index">Outcome</span>
+                <span />
+              </div>
+              {rows.map((row) => {
+                const locked = running || row.status === "filed" || row.status === "filing";
+                return (
+                  <div
+                    key={row.key}
+                    className="grid grid-cols-1 gap-3 border-b border-gray-200 px-4 py-4 text-sm last:border-b-0 sm:grid-cols-2 xl:grid-cols-[minmax(7rem,1fr)_minmax(9rem,1fr)_minmax(10rem,1.2fr)_8.5rem_7.5rem_auto] xl:items-start xl:px-5"
+                  >
+                    <div className="min-w-0 font-semibold sm:col-span-2 xl:col-span-1 xl:pt-2" title={row.file.name}>
+                      <span className="block truncate">{row.file.name}</span>
+                      <span className="block font-mono text-xs font-normal text-gray-500">{Math.max(1, Math.round(row.file.size / 1024))} KB</span>
+                    </div>
+                    <fieldset disabled={locked} className="min-w-0">
+                      <Combobox
+                        // Remounted when "Apply" changes it, so the box shows the new owner.
+                        key={`owner-${row.key}-${row.ownerId}`}
+                        name={`owner-${row.key}`}
+                        label={`Whose is ${row.file.name}`}
+                        placeholder="Whose is it?"
+                        options={ownerChoices}
+                        defaultValue={row.ownerId}
+                        onPick={(o) => update(row.key, { ownerId: o.value })}
+                      />
+                    </fieldset>
+                    <fieldset disabled={locked} className="min-w-0">
+                      <Combobox
+                        name={`title-${row.key}`}
+                        label={`What is ${row.file.name}`}
+                        free
+                        placeholder="Recognised when read"
+                        options={KIND_OPTIONS}
+                        defaultValue={row.title}
+                        onPick={(o) => update(row.key, { category: categoryFor(o.label) ?? row.category })}
+                        onText={(text) => update(row.key, { title: text.slice(0, 200), guessed: false })}
+                      />
+                      {row.guessed ? <span className="mt-1 block text-xs text-gray-500">Guessed from the file name</span> : null}
+                    </fieldset>
+                    <select
+                      aria-label={`Where ${row.file.name} belongs`}
+                      value={row.category}
+                      disabled={locked}
+                      onChange={(e) => update(row.key, { category: e.target.value as Category })}
+                      className="field w-full"
+                    >
+                      {CATEGORIES.map((c) => <option key={c} value={c}>{categoryName(c)}</option>)}
+                    </select>
+                    <div aria-live="polite" className="xl:pt-2">
+                      {row.status === "waiting" ? <span className="text-gray-500">not sent yet</span> : null}
+                      {row.status === "filing" ? <span>sending and reading…</span> : null}
+                      {row.status === "filed" ? (
+                        <span className="flex flex-col items-start gap-1.5">
+                          <Link className="stamp stamp-soon hover:text-gray-900" to={`/intake/${row.intakeId}`}>to check</Link>
+                          <span className="block text-xs text-gray-500">
+                            {row.proposed ? `${row.proposed} field(s) proposed, unconfirmed` : "nothing read"}
                           </span>
-                        </td>
-                        <td className="px-3 py-3">
-                          <select
-                            aria-label={`Whose is ${row.file.name}`}
-                            value={row.ownerId}
-                            disabled={locked}
-                            onChange={(e) => update(row.key, { ownerId: e.target.value })}
-                            className="field w-auto"
-                          >
-                            <option value="">—</option>
-                            {owners.map((o) => <option key={o.id} value={o.id}>{o.displayName}</option>)}
-                          </select>
-                        </td>
-                        <td className="px-3 py-3">
-                          <select
-                            aria-label={`What kind is ${row.file.name}`}
-                            value={row.category}
-                            disabled={locked}
-                            onChange={(e) => update(row.key, { category: e.target.value as Category })}
-                            className="field w-auto capitalize"
-                          >
-                            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                          </select>
-                        </td>
-                        <td className="px-3 py-3">
-                          <input
-                            aria-label={`What ${row.file.name} is called`}
-                            value={row.title}
-                            maxLength={200}
-                            disabled={locked}
-                            placeholder={untitled(row.category)}
-                            onChange={(e) => update(row.key, { title: e.target.value })}
-                            className="field w-48"
-                          />
-                        </td>
-                        <td className="px-3 py-3" aria-live="polite">
-                          {row.status === "waiting" ? <span className="text-gray-500">not sent yet</span> : null}
-                          {row.status === "filing" ? <span>sending and reading…</span> : null}
-                          {row.status === "filed" ? (
-                            <span className="flex flex-col items-start gap-1.5">
-                              <Link className="stamp stamp-soon hover:text-gray-900" to={`/intake/${row.intakeId}`}>to check</Link>
-                              <span className="block text-xs text-gray-500">
-                                {row.proposed ? `${row.proposed} field(s) proposed, unconfirmed` : "nothing read"}
-                              </span>
-                            </span>
-                          ) : null}
-                          {row.status === "refused" ? (
-                            <span className="flex max-w-64 flex-col items-start gap-1.5">
-                              <span className="stamp stamp-warn">Not sent</span>
-                              <span className="text-xs text-red-700 dark:text-red-400">{row.message}</span>
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="px-3 py-3 md:pr-5">
-                          {locked ? null : (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => setRows((current) => current.filter((r) => r.key !== row.key))}
-                            >
-                              remove
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        </span>
+                      ) : null}
+                      {row.status === "refused" ? (
+                        <span className="flex max-w-64 flex-col items-start gap-1.5">
+                          <span className="stamp stamp-warn">Not sent</span>
+                          <span className="text-xs text-red-700 dark:text-red-400">{row.message}</span>
+                        </span>
+                      ) : null}
+                    </div>
+                    <div>
+                      {locked ? null : (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setRows((current) => current.filter((r) => r.key !== row.key))}
+                        >
+                          remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="flex flex-wrap items-center gap-4">

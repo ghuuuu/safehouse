@@ -22,7 +22,7 @@ import { PDFDocument } from "@cantoo/pdf-lib";
 import { sql } from "drizzle-orm";
 import sharp from "sharp";
 
-import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_BYTES, type Category } from "./documents";
+import { ACCEPTED_TYPES, CATEGORIES, MAX_UPLOAD_BYTES, untitled, type Category } from "./documents";
 import { openFile, sealFile } from "./crypto.server";
 import type { VaultTransaction } from "./db.server";
 import { openIdentifier, sealIdentifier } from "./field-crypto.server";
@@ -40,6 +40,7 @@ import {
   sizeFor,
 } from "./paper.server";
 import { readKind } from "./document-fields";
+import { kindFromText } from "./kind-detect";
 import { findRecordView, isFieldKey, saveExtraction, saveFields, sealedProposal } from "./record.server";
 import { findFile, readFileContents } from "./download.server";
 import { getBlob, putBlob, storageKeyFor } from "./storage.server";
@@ -550,7 +551,15 @@ export async function saveRead(db: VaultTransaction, intakeId: string, reads: (R
   // Then what this kind of paper says, found by its labels in the text read
   // (document-fields.ts): a KTP's NIK, a KK's number, a SIM's expiry.
   const text = reads.map((r) => r?.text ?? "").join("\n");
-  const byKind = readKind(intake.title, text);
+  // Sent without saying what it is (bulk): what the pages say they are, or
+  // "<Category> document" when they say nothing. Never the file's name.
+  let { title, category } = intake;
+  const recognised = title ? null : kindFromText(text);
+  if (!title) {
+    title = recognised?.title ?? (category ? untitled(category) : null);
+    category = recognised?.category ?? category;
+  }
+  const byKind = readKind(title, text);
   const fresh = new Map<string, { value: string; source: FieldState["source"]; verified: boolean; note?: string }>();
   for (const p of [...reads.flatMap((r) => r?.proposals ?? []), ...byKind]) {
     if (isFieldKey(p.field) && !fresh.has(p.field)) fresh.set(p.field, p);
@@ -568,13 +577,14 @@ export async function saveRead(db: VaultTransaction, intakeId: string, reads: (R
 
   // Each upload explains itself; a sentence said twice is said once.
   const sentences = reads.flatMap((r) => r?.how?.split(/(?<=\.)\s+/) ?? []).filter(Boolean);
-  if (byKind.length > 0) sentences.push(`Found ${byKind.length} of a ${intake.title}'s details by their labels; check each against the card.`);
+  if (recognised) sentences.push(`Recognised as a ${recognised.title} from its text; change "What is it?" if not.`);
+  if (byKind.length > 0) sentences.push(`Found ${byKind.length} of a ${title}'s details by their labels; check each against the card.`);
   const how = [...new Set(sentences)].join(" ") || "The reader could not open these pages.";
   // The number itself went into identifier_sealed above; the copy in what the
   // reader proposed is sealed too, value and note, before it is stored (D35).
   const fields = { values, how, ...(terms ? { terms: { ...terms, proposals: terms.proposals.map(sealedProposal) } } : {}) };
   await db.execute(sql`
-    update intakes set fields = ${JSON.stringify(fields)}::jsonb,
+    update intakes set fields = ${JSON.stringify(fields)}::jsonb, title = ${title}, category = ${category},
       ${identifier === undefined ? sql`` : sql`identifier_sealed = ${identifier},`}
       updated_at = now()
     where id = ${intakeId}

@@ -1,5 +1,4 @@
 import type { Route } from "./+types/bulk.file";
-import { untitled, type Category, CATEGORIES } from "../documents";
 import { draftFromUploads, refusedByPolicy } from "../intake-request.server";
 import { requireUser } from "../session.server";
 import { UploadRefused } from "../upload.server";
@@ -36,8 +35,9 @@ export async function action({ request }: Route.ActionArgs) {
       init: {
         ownerId: String(form.get("ownerId") ?? "") || null,
         category,
-        // A blank title becomes "<Category> document", never the file's name.
-        title: title || (CATEGORIES.includes(category as Category) ? untitled(category as Category) : null),
+        // Blank: the reader recognises it from its text, or it becomes
+        // "<Category> document" (saveRead). Never the file's name.
+        title: title || null,
       },
     });
     return Response.json(draft);

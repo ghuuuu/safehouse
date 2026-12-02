@@ -1746,3 +1746,18 @@ a reopened app finds none and signs out (the same POST as the button).
 Like D48 this is enforced by the page, and the session cookie's own lifetime
 stays the backstop. A browser that restores tabs with their sessionStorage
 after a crash keeps the mark; the one-minute away lock (D48) still applies.
+
+## D50 — What a paper is, guessed before anybody says
+
+**Decided by the owner, 2026-12-02.** File many guesses each file's kind:
+first in the browser from its file name ("Akte kelahiran Budi.jpg" is an Akta
+kelahiran), and, for a file whose name says nothing, on the server from the
+words read off its pages (KARTU TANDA PENDUDUK, KARTU KELUARGA, a passport's
+machine-readable line). The rules are one list in `app/kind-detect.ts`, each
+naming one of DOCUMENT_KINDS so its category comes with it.
+
+A guess fills "What is it?" and nothing else; it is checked on the draft like
+every other field before anything is filed, and the draft says when its kind
+was recognised from its text. The file name is still never sent or stored:
+it is read in the browser only. Owner and kind are now search boxes, the same
+as File one.
