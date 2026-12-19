@@ -47,6 +47,7 @@ export type Manifest = {
   };
   counts: {
     documents: number;
+    /** Filed pages plus files waiting in unfinished intakes; both live in the store. */
     files: number;
     storedBlobs: number;
   };

@@ -115,7 +115,8 @@ try {
   const [row] = await sql`
     select
       (select count(*)::int from documents) as documents,
-      (select count(*)::int from document_files) as files
+      -- A file waiting in an unfinished intake is sealed into the same store.
+      (select count(*)::int from document_files) + (select count(*)::int from intake_sources) as files
   `;
   counts = {
     documents: row.documents,
