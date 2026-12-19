@@ -7,6 +7,7 @@ import { Masthead, Page } from "../masthead";
 import { canEnd, CONNECTIONS, linkLabel, PARENT_TYPES, SEXES, type Connection, type ParentType } from "../people";
 import { connectPeople, endLink, getPerson, listAnchors, removeLink, updatePerson, type Done } from "../people.server";
 import { withVault } from "../session.server";
+import { DateInput } from "../field-control";
 import { longDate } from "../when";
 
 export function meta({ data }: Route.MetaArgs) {
@@ -127,7 +128,7 @@ export default function EditPerson({ loaderData, actionData }: Route.ComponentPr
               </label>
               <label className="flex flex-col gap-1.5 text-sm font-medium">
                 Born
-                <input className="field font-mono font-normal" type="date" name="bornOn" defaultValue={person.bornOn ?? ""} />
+                <DateInput name="bornOn" value={person.bornOn ?? ""} />
               </label>
               <label className="flex flex-col gap-1.5 text-sm font-medium">
                 Sex
@@ -140,7 +141,7 @@ export default function EditPerson({ loaderData, actionData }: Route.ComponentPr
               </label>
               <label className="flex flex-col gap-1.5 text-sm font-medium">
                 Died
-                <input className="field font-mono font-normal" type="date" name="diedOn" defaultValue={person.diedOn ?? ""} />
+                <DateInput name="diedOn" value={person.diedOn ?? ""} />
                 <span className="text-xs font-normal text-gray-500">Leave empty while they are living.</span>
               </label>
             </div>

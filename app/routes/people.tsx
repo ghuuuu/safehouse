@@ -18,6 +18,7 @@ import { Masthead, Page } from "../masthead";
 import { Segmented } from "../segmented";
 import { roleLabel } from "../roles";
 import { withVault } from "../session.server";
+import { DateInput } from "../field-control";
 import { longDate } from "../when";
 
 export function meta() {
@@ -516,7 +517,7 @@ function AddForm({
           </label>
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Born <span className="sr-only">(optional)</span>
-            <input className="field font-mono font-normal" type="date" name="bornOn" />
+            <DateInput name="bornOn" value="" />
           </label>
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Sex
