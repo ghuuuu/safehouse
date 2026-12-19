@@ -25,6 +25,8 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
+import { parse as parseMrz } from "mrz";
+
 const run = promisify(execFile);
 
 /** One pathological scan must not wedge the container. */
@@ -269,7 +271,8 @@ export async function readMrz(
  * line, which no digit covers, is only ever padded or cut at its fillers.
  */
 export function stripVariants(lines: string[]): string[][] {
-  const length = lines.length === 3 ? 30 : lines.every((l) => l.length >= 40) ? 44 : 36;
+  // A passport's name line read short (a photo's edge) still marks a 44-wide strip.
+  const length = lines.length === 3 ? 30 : lines.some((l) => l.length >= 40) ? 44 : 36;
   const fit = (line: string): string[] => {
     if (line.length === length) return [line];
     if (line.length === length + 1) return [...line].map((_, i) => line.slice(0, i) + line.slice(i + 1));
@@ -287,6 +290,44 @@ export function stripVariants(lines: string[]): string[][] {
   }
   // The strip as read first, so a clean read costs one parse.
   return out.length ? out : [lines];
+}
+
+/**
+ * A passport or ID card strip among a page reader's lines, accepted only when
+ * its check digits agree. Two or three consecutive lines of the strip's
+ * alphabet; a `|` is how a page reader most often sees the strip's `I`.
+ */
+export function mrzFromText(text: string): { fields: Record<string, string>; valid: true } | null {
+  const lines = text
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, "").replace(/\|/g, "I").toUpperCase())
+    .filter((l) => /^[A-Z0-9<]{20,50}$/.test(l) && l.includes("<"));
+
+  for (let i = 0; i < lines.length; i++) {
+    for (const count of [2, 3]) {
+      const candidate = lines.slice(i, i + count);
+      if (candidate.length !== count) continue;
+      for (const strip of stripVariants(candidate)) {
+        try {
+          // `autocorrect` swaps O for 0 and the like where the format says digit.
+          const result = parseMrz(strip, { autocorrect: true });
+          if (!result.valid) continue;
+          const fields = flatten(result.fields);
+          // A name line that had to be padded was cut off, and no digit
+          // covers a name: the page's own name is the better proposal.
+          const name = count === 3 ? candidate[2] : candidate[0];
+          if (name.length !== strip[count === 3 ? 2 : 0].length) {
+            delete fields.firstName;
+            delete fields.lastName;
+          }
+          return { fields, valid: true };
+        } catch {
+          // Not a strip, or not one of the three formats. Try the next.
+        }
+      }
+    }
+  }
+  return null;
 }
 
 function flatten(fields: Record<string, unknown>): Record<string, string> {
@@ -473,6 +514,12 @@ export function pageLanguages(): Promise<string> {
     .then(({ stdout, stderr }) => (/^ind$/m.test(`${stdout}\n${stderr}`) ? "ind+eng" : "eng"))
     .catch(() => "eng");
   return languages;
+}
+
+/** PaddleOCR's models or Tesseract: either can read a page. */
+async function anyReader(): Promise<boolean> {
+  const { paddleAvailable } = await import("./paddle.server");
+  return (await paddleAvailable()) || (await readerAvailable());
 }
 
 /** Whether the engine is installed at all. False on a developer's laptop. */
@@ -715,7 +762,7 @@ export async function readDocument(
     return readScannedPdf(bytes);
   }
 
-  if (!(await readerAvailable())) {
+  if (!(await anyReader())) {
     return {
       proposals: [],
       text: "",
@@ -733,7 +780,7 @@ export async function readDocument(
  * first is not overruled by a visa page after it.
  */
 async function readScannedPdf(bytes: Buffer): Promise<ReadResult> {
-  if (!(await readerAvailable())) {
+  if (!(await anyReader())) {
     return {
       proposals: [],
       text: "",
@@ -764,16 +811,25 @@ async function readScannedPdf(bytes: Buffer): Promise<ReadResult> {
 
 /** One photographed or scanned page: the passport strip if there is one, then the page's text. */
 async function readImage(bytes: Buffer): Promise<ReadResult> {
-  // Prepared once and shared, so the two readers cannot disagree about which
-  // way up the page is.
+  // Prepared once and shared, so the two Tesseract readers cannot disagree
+  // about which way up the page is.
   const page = await preparePage(bytes).catch(() => ({ bytes, how: "" }));
 
-  const hasMrzModel = await mrzModelAvailable();
-  const mrz = hasMrzModel ? await readMrz(page.bytes).catch(() => null) : null;
-
   // The page is read too, strip or not: the date of issue, the issuing office
-  // and the place of birth are printed only on the page.
-  const text = await readPageText(page.bytes).catch(() => "");
+  // and the place of birth are printed only on the page. PaddleOCR reads the
+  // page as handed in (D52): it finds tilted lines itself, and that is what
+  // was measured. Tesseract, where the models are missing or fail, reads the
+  // straightened copy.
+  const { paddleAvailable, readPagePaddle } = await import("./paddle.server");
+  const paddle = await paddleAvailable();
+  const text = paddle
+    ? await readPagePaddle(bytes).catch(() => readPageText(page.bytes)).catch(() => "")
+    : await readPageText(page.bytes).catch(() => "");
+
+  // The strip as the page reader saw it costs nothing more; the OCR-B model
+  // reads it again only when that did not check out.
+  const hasMrzModel = await mrzModelAvailable();
+  const mrz = mrzFromText(text) ?? (hasMrzModel ? await readMrz(page.bytes).catch(() => null) : null);
 
   if (mrz?.valid) {
     return {
@@ -788,7 +844,7 @@ async function readImage(bytes: Buffer): Promise<ReadResult> {
     text,
     how:
       page.how +
-      (hasMrzModel
+      (hasMrzModel || paddle
         ? ""
         : "The passport model is not installed, so no identity document can be read here — see tessdata/README.md. ") +
       (text

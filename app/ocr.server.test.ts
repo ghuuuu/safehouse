@@ -11,7 +11,7 @@ import { describe, expect, test } from "vitest";
 
 import { parse } from "mrz";
 
-import { normaliseDate, proposalsFromMrz, proposalsFromText, stripVariants } from "./ocr.server";
+import { mrzFromText, normaliseDate, proposalsFromMrz, proposalsFromText, stripVariants } from "./ocr.server";
 
 describe("a strip read with one character too many or too few", () => {
   // A made-up passport. Tesseract read "9106248" as "91O06248": one letter
@@ -37,6 +37,27 @@ describe("a strip read with one character too many or too few", () => {
     // 9 for 8 in the birth date's check digit: every single removal or insertion
     // still fails a check, so nothing is offered.
     expect(firstValid([NAME, LINE.replace("9106248", "9106249")])).toBeUndefined();
+  });
+});
+
+describe("a strip among a page reader's lines (D52)", () => {
+  const NAME = "P<IDNCONTOH<<SITI<RAHAYU<<<<<<<<<<<<<<<<<<<<";
+  const LINE = "X1234567<7IDN9106248F3105157<<<<<<<<<<<<<<00";
+
+  test("found among the page's other lines, with | read as I", () => {
+    const page = ["PASPOR / PASSPORT", "2A11JC1234-ABC JAKARTA SELATAN", NAME.replace(/I/g, "|"), LINE.replace("IDN", "1DN")].join("\n");
+    expect(mrzFromText(page)?.fields).toMatchObject({ documentNumber: "X1234567", birthDate: "910624", lastName: "CONTOH", firstName: "SITI RAHAYU" });
+  });
+
+  test("a name line cut off at the photo's edge still checks the numbers, but proposes no name", () => {
+    const fields = mrzFromText(["P<IDNCONTOH<<SITI<RAHAY", LINE].join("\n"))?.fields;
+    expect(fields).toMatchObject({ documentNumber: "X1234567", expirationDate: "310515" });
+    expect(fields?.firstName).toBeUndefined();
+    expect(fields?.lastName).toBeUndefined();
+  });
+
+  test("nothing when the digits do not check out", () => {
+    expect(mrzFromText([NAME, LINE.replace("9106248", "9106249")].join("\n"))).toBeNull();
   });
 });
 

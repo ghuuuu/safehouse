@@ -84,6 +84,8 @@ Berlaku Hingga : SEUMUR HIDUP`;
       "detail.pekerjaan": "KARYAWAN SWASTA",
       "detail.kewarganegaraan": "WNI",
       "detail.berlaku_hingga": "SEUMUR HIDUP",
+      // Not printed here, but a KTP is issued in the city at its top (D52).
+      place_of_issue: "JAKARTA SELATAN",
     });
   });
 
@@ -255,5 +257,55 @@ describe("other papers", () => {
 
   test("a KTP's blood type left blank still reads as blank", () => {
     expect(readKind("KTP", "Gol. Darah : -\n").find((p) => p.field === "detail.golongan_darah")?.value).toBe("-");
+  });
+});
+
+describe("what PaddleOCR's lines showed the rules were missing (D52)", () => {
+  const read = (kind: string, text: string) => Object.fromEntries(readKind(kind, text).map((p) => [p.field, p.value]));
+
+  test("a full-width colon reads as a colon", () => {
+    expect(read("SIM", "Berlaku s/d ：24-06-2029")).toMatchObject({ expires_on: "2029-06-24" });
+  });
+
+  test("a SIM's blood type written against the sex, and its signing line as the issue date", () => {
+    const sim = ["3. Gol. Darah - Jenis Kelamin : AB-LAKI-LAKI", "Berlaku s/d : 04-02-2028", "SURABAYA, 04-02-2023"].join("\n");
+    expect(read("SIM", sim)).toMatchObject({ "detail.golongan_darah": "AB", issued_on: "2023-02-04", expires_on: "2028-02-04" });
+  });
+
+  test("a KK's two columns are two fields each", () => {
+    const kk = [
+      "Nama Kepala Keluarga : AHMAD CONTOH Kecamatan : KEBAYORAN BARU",
+      "Alamat : JL. CONTOH NO. 1 Kabupaten/Kota : JAKARTA SELATAN",
+      "Desa/Kelurahan : GANDARIA UTARA Provinsi :DKI JAKARTA",
+    ].join("\n");
+    expect(read("Kartu Keluarga (KK)", kk)).toMatchObject({
+      "detail.kepala_keluarga": "AHMAD CONTOH",
+      "detail.kecamatan": "KEBAYORAN BARU",
+      "detail.alamat": "JL. CONTOH NO. 1",
+      "detail.kabupaten_kota": "JAKARTA SELATAN",
+      "detail.kel_desa": "GANDARIA UTARA",
+      "detail.provinsi": "DKI JAKARTA",
+    });
+  });
+
+  test("a KTP is issued in the city at its top, which is cut off the job it was read with", () => {
+    const ktp = ["PROVINSI JAWA TIMUR", "KOTA SURABAYA", "Pekerjaan : PELAJAR/MAHASISWA SURABAYA", "03-09-2016"].join("\n");
+    expect(read("KTP", ktp)).toMatchObject({ "detail.pekerjaan": "PELAJAR/MAHASISWA", place_of_issue: "SURABAYA", issued_on: "2016-09-03" });
+  });
+
+  test("a date joined to the Pekerjaan label is the issue date, not a job", () => {
+    const got = read("KTP", "KOTA SURABAYA\nPekerjaan 03-09-2016\n");
+    expect(got["detail.pekerjaan"]).toBeUndefined();
+    expect(got.issued_on).toBe("2016-09-03");
+  });
+
+  test("an Akta's place and date of issue", () => {
+    const akta = "Kutipan ini dikeluarkan di SEMARANG\npada tanggal 20-08-2015";
+    expect(read("Akta kelahiran", akta)).toMatchObject({ place_of_issue: "SEMARANG", issued_on: "2015-08-20" });
+  });
+
+  test("a passport page's country code", () => {
+    const page = "Jenis / Type Kode Negara / Country Code No. Paspor / Passport No.\nP IDN X1234567";
+    expect(read("Passport", page)).toMatchObject({ issuer_country: "IDN", identifier: "X1234567" });
   });
 });

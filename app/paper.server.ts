@@ -12,11 +12,10 @@
  * this module logs: a page's size and corners say what kind of paper it is.
  */
 
-import { createRequire } from "node:module";
-
 import { PDFDocument, degrees } from "@cantoo/pdf-lib";
-import type cvModule from "@techstark/opencv-js";
 import sharp from "sharp";
+
+import { opencv } from "./opencv.server";
 
 import { mmToPt, PAPER_SIZES, type PaperSize } from "./paper";
 
@@ -29,27 +28,6 @@ const DPI = 300;
 export type Point = [number, number];
 /** Clockwise from top left, in the photo's upright pixels. */
 export type Corners = [Point, Point, Point, Point];
-
-type Cv = typeof cvModule;
-let ready: Promise<{ cv: Cv }> | null = null;
-
-/**
- * OpenCV's WebAssembly starts once per process, on first use. The module is a
- * thenable that resolves to itself, so it is never awaited bare: a promise
- * resolved with a thenable follows it again, forever. It is carried out in an
- * object instead, and callers take it out: `const { cv } = await opencv()`.
- *
- * Loaded by Node's own `require` rather than imported: Vite's module runner
- * (dev server, tests) hangs transforming the 10 MB file, which Node loads in a
- * tenth of a second.
- */
-function opencv(): Promise<{ cv: Cv }> {
-  ready ??= new Promise((resolve) => {
-    const module = createRequire(import.meta.url)("@techstark/opencv-js") as PromiseLike<Cv>;
-    module.then((cv) => resolve({ cv }));
-  });
-  return ready;
-}
 
 function upright(image: Buffer) {
   // `autoOrient` because sharp does not honour the orientation tag on load (D29).

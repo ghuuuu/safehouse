@@ -831,6 +831,11 @@ telling you the wrong thing.
 
 ## D27 — Tesseract, and the text layer before it
 
+**Amended by D52** (2026-12-19): PaddleOCR reads the page, in-process on ONNX
+Runtime's WebAssembly build, which needs no native library and so no move off
+Alpine. Tesseract stays as the fallback, for the strip's OCR-B second try, and
+for the text layer of scanned PDFs.
+
 **Decision.** The local reader D26 calls for is Tesseract 5, installed as a
 system package in the image and driven as a subprocess. It is used at two call
 sites: a cropped machine-readable strip read with an OCR-B model, and a whole
@@ -1791,3 +1796,63 @@ seribu ..."), an Akta kelahiran's sentence, a SIM's and an NPWP card's own
 labels, and a draft whose kind is changed is read again for the new kind's
 fields. `scripts/try-reader.ts` shows what the reader proposes for a file;
 fictional papers only.
+
+---
+
+## D52 — PaddleOCR reads the page
+
+**Decided by the owner, 2026-12-19**, after a bake-off on mini-bee asked why
+autofill filled so little. Thirty fictional papers (two KTPs, two passports,
+two SIMs, an NPWP, a BPJS card, an Akta kelahiran and a KK, each as a flat
+scan, a fair phone photo and a poor one: tilted, glared, blurred), every field
+scored against what was printed:
+
+| Reader | Right | Wrong | Poor photos | Per page |
+|---|---|---|---|---|
+| Tesseract + the rules (before) | 47% | 13% | 0% | 8 s, up to 55 s |
+| PP-OCRv6 small + the same rules | 86% | 4% | 83% | 1 s |
+| Qwen3-VL 4B, asked for the fields | 88% | 10% | 86% | 57 s |
+| PP-OCRv6 small + rules fixed by what it showed | 99% | 0% | 99% | 3 s in the app |
+
+The rules were never the main problem; Tesseract was. The last row is tuned on
+the same thirty papers it is scored on, so real photos will do worse; the
+first three rows are not.
+
+**Decision.** PaddleOCR's PP-OCRv6 small detector and recogniser (Apache-2.0,
+31 MB, vendored in `ocr-models/`) read the page inside the server process, on
+`onnxruntime-web`: ONNX Runtime compiled to WebAssembly. The pipeline is
+RapidOCR's, ported to `app/paddle.server.ts` with its sizes and thresholds, and
+uses the OpenCV the page flattener already loads. The passport strip is looked
+for in its lines first; Tesseract's OCR-B read runs only when that does not
+check out. Without the models, everything falls back to Tesseract as before.
+
+**Why WebAssembly.** D27 kept Tesseract partly because ONNX Runtime's native
+Node build has no binary for Alpine's C library, and that is still true. The
+WebAssembly build has no such dependency and runs on the same image. It is
+slower than native, about 2 to 4 s a page on four threads against 1 s, which
+is still faster than Tesseract was.
+
+**Why not a vision model,** which scored the same: it gives wrong answers that
+look right. Day and month swapped, a birth year that is not on the card, a date
+three days off. Ten percent of its fields were wrong against four for PaddleOCR
+with the rules, at fifty times the time, and with a 3 GB model resident beside
+the vault. D27's reason stands: a misread from a text reader looks broken, an
+invention from a language model looks correct.
+
+**Consequences.**
+- `onnxruntime-web` (MIT) is a new dependency, 145 MB in `node_modules`, most
+  of it WebAssembly builds for browsers the server never loads.
+- The models load on the first read and stay resident: the process measured
+  1.0 GB after thirty pages, against under 100 MB idle before. Pages are read
+  one at a time, on four threads (`SAFEHOUSE_OCR_THREADS`).
+- The page is handed to PaddleOCR as uploaded, not straightened: it finds
+  tilted lines itself, and the boxes are grouped into lines after undoing the
+  page's median tilt. That is what was measured.
+- PaddleOCR's 180-degree line classifier is not run. An upside-down photo reads
+  poorly, as it did with Tesseract.
+- The rules learnt from the read: a full-width colon is a colon; a KK's two
+  columns are two fields; a KTP is issued in the city at its top; an Akta says
+  where and when it was issued in its last lines; a SIM's signing line is its
+  issue date; a passport's country code is the three letters under "Country
+  Code". A passport strip whose name line was cut short still checks its
+  numbers, but offers no name.

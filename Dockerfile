@@ -38,6 +38,12 @@ RUN apk add --no-cache \
 # refuses rather than guessing with the English model.
 COPY tessdata/ /usr/share/safehouse-tessdata/
 
+# The page reader (D52): PaddleOCR's PP-OCRv6 small models, Apache-2.0, run in
+# the server process on ONNX Runtime's WebAssembly build. Vendored for the same
+# reason as the strip model. Tesseract above stays as the fallback, and for the
+# searchable text layer laid over scanned PDFs.
+COPY ocr-models/ /app/ocr-models/
+
 # The document store's mount point. Compose mounts a host directory over it
 # (D38), which keeps the host's ownership, so that directory must belong to
 # uid 1000, the `node` user below; the server checks at boot and says so. A

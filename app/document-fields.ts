@@ -38,6 +38,8 @@ const SEP = "[\\s:;=\\-–—]*";
 const line = (label: string) => new RegExp(`${label}${SEP}([^\\n]+)`, "i");
 const DATE = "(\\d{1,2}\\s*[-./]\\s*\\d{1,2}\\s*[-./]\\s*\\d{4})";
 const dateAfter = (label: string) => new RegExp(`${label}\\s*[:;=]?\\s*${DATE}`, "i");
+/** `Label : value` where a second column's label may follow on the same line, as a KK prints them. */
+const lineUntil = (label: string, next: string) => new RegExp(`${label}${SEP}([^\\n]+?)(?=\\s+(?:${next})\\b|\\s*$)`, "im");
 /** The value on the line under its label, as a passport prints them. */
 const below = (label: string) => new RegExp(`(?:${label})[^\\n]*\\n\\s*([^\\n]+)`, "i");
 /** A date with a month name: `15 MEI 2021`, `24 JUN 1991`. */
@@ -64,7 +66,7 @@ const id = {
   tanggalLahir: d("tanggal_lahir", "Tanggal lahir", { type: "date", read: new RegExp(`Lahir[^\\n]*?${DATE}`, "i") }),
   jenisKelamin: d("jenis_kelamin", "Jenis kelamin", { options: ["LAKI-LAKI", "PEREMPUAN"], read: /Jenis\s*Kelamin[^\n]*?(LAKI[\s-]*LAKI|PEREMPUAN)/i }),
   // "Gol. Darah : O" on a KTP; "Gol. Darah - Jenis Kelamin : O - PEREMPUAN" on a SIM.
-  golDarah: d("golongan_darah", "Golongan darah", { options: ["A", "B", "AB", "O", "-"], read: /Gol\.?\s*Darah\s*(?:-\s*Jenis\s*Kelamin\s*)?[:;=]?\s*(AB|A|B|O|-(?=\s*$))(?=[\s,]|$)/im }),
+  golDarah: d("golongan_darah", "Golongan darah", { options: ["A", "B", "AB", "O", "-"], read: /Gol\.?\s*Darah\s*(?:-\s*Jenis\s*Kelamin\s*)?[:;=]?\s*(AB|A|B|O|-(?=\s*$))(?=[\s,-]|$)/im }),
   alamat: d("alamat", "Alamat", { read: line("Alamat") }),
   rtRw: d("rt_rw", "RT/RW", { read: /RT\s*\/?\s*RW[^\n\d]*(\d{1,3}\s*\/\s*\d{1,3})/i }),
   kelDesa: d("kel_desa", "Kelurahan/Desa", { read: /(?:Kel\s*\/?\s*Desa|Desa\s*\/?\s*Kelurahan)\s*[:;=]?\s*([^\n]+)/i }),
@@ -77,9 +79,15 @@ const id = {
     read: /Status\s*Perkawina\w*[^\n]*?(BELUM\s*KAWIN|KAWIN|CERAI\s*HIDUP|CERAI\s*MATI)/i,
   }),
   // A KTP prints the issuing city beside this line, and a photo reads it as one line.
-  pekerjaan: d("pekerjaan", "Pekerjaan", { read: new RegExp(`Pekerjaan${SEP}([^\\n]+?)(?:\\s+(?:KOTA|KABUPATEN)\\s[^\\n]*)?$`, "im") }),
+  // A photo can join the label to the issue date under it instead: a date is not a job.
+  pekerjaan: d("pekerjaan", "Pekerjaan", {
+    read: new RegExp(`Pekerjaan${SEP}([^\\n]+?)(?:\\s+(?:KOTA|KABUPATEN)\\s[^\\n]*)?$`, "im"),
+    strip: /^\d{1,2}\s*[-./]\s*\d{1,2}\s*[-./]\s*\d{4}$/,
+  }),
   kewarganegaraan: d("kewarganegaraan", "Kewarganegaraan", { options: ["WNI", "WNA"], read: /Kewarga\w*[^\n]*?\b(WNI|WNA)\b/i }),
 };
+/** The labels of a KK's right-hand column. */
+const KK_RIGHT = "Kecamatan|Kabupaten|Kode\\s*Pos|Provinsi";
 const NIK = number("NIK", /N[I1l|]K\s*[:;=]?\s*([0-9OoIlSB| ]{16,22})/, [16]);
 const berlaku = (label = "Berlaku sampai") => as(core.expires, label, dateAfter("Berlaku\\s*(?:s\\.?\\s*\\/?\\s*d\\.?|sampai|hingga)"));
 
@@ -98,7 +106,8 @@ const PASSPORT: FieldDef[] = [
   d("kewarganegaraan", "Nationality", { read: below("Nationality|Kewarganegaraan"), strip: /\s+[LP]\s*[/I1l|]\s*[MF]\b.*$/ }),
   core.issued,
   core.expires,
-  as(core.issuedBy, "Issuing country"),
+  // The code under "Country Code", between the type and the number: "P IDN X1234567".
+  as(core.issuedBy, "Issuing country", /(?:Country\s*Code|Kode\s*Negara)[^\n]*\n[^\n]*?\b([A-Z]{3})\b/),
   // The register number shares the row: anything with a digit in it is not the office.
   { ...core.place, label: "Issuing office", read: below("Issuing\\s*Office|Kantor\\s*yang\\s*Mengeluarkan"), strip: /\S*\d\S*/g },
 ];
@@ -146,16 +155,19 @@ export const KIND_FIELDS: Record<string, FieldDef[]> = {
     id.pekerjaan,
     id.kewarganegaraan,
     d("berlaku_hingga", "Berlaku hingga", { options: ["SEUMUR HIDUP"], read: line("(?:Berlaku\\s*)?Hingga") }),
+    // Otherwise the card's own city, in `readKind`.
     as(core.place, "Diterbitkan di", /Pekerjaan[^\n]*?\s((?:KOTA|KABUPATEN)\s[^\n]+)/i),
-    // Printed under the city: on the Kewarganegaraan line, or alone below Pekerjaan.
-    as(core.issued, "Tanggal terbit", new RegExp(`(?:Kewarga\\w*|Pekerjaan[^\\n]*\\n)[^\\n]*?${DATE}`, "i")),
+    // Printed under the city: on the Kewarganegaraan line, alone below
+    // Pekerjaan, or joined to the Pekerjaan label by a tilted photo.
+    as(core.issued, "Tanggal terbit", new RegExp(`(?:Kewarga\\w*|Pekerjaan(?:[^\\n]*\\n)?)[^\\n]*?${DATE}`, "i")),
   ],
   "Kartu Keluarga (KK)": [
     number("Nomor KK", /\bNo\.?\s*[:;=]?\s*([0-9OoIlSB|| ]{16,22})/, [16]),
-    d("kepala_keluarga", "Nama kepala keluarga", { read: line("Nama\\s*Kepala\\s*Keluarga") }),
-    id.alamat,
+    // Two columns: each left-hand value stops where the right-hand label starts.
+    d("kepala_keluarga", "Nama kepala keluarga", { read: lineUntil("Nama\\s*Kepala\\s*Keluarga", KK_RIGHT) }),
+    { ...id.alamat, read: lineUntil("Alamat", KK_RIGHT) },
     id.rtRw,
-    id.kelDesa,
+    { ...id.kelDesa, read: lineUntil("(?:Kel\\s*\\/?\\s*Desa|Desa\\s*\\/?\\s*Kelurahan)", KK_RIGHT) },
     id.kecamatan,
     d("kabupaten_kota", "Kabupaten/Kota", { read: line("Kabupaten\\s*\\/?\\s*Kota") }),
     d("provinsi", "Provinsi", { read: line("Provinsi") }),
@@ -173,8 +185,9 @@ export const KIND_FIELDS: Record<string, FieldDef[]> = {
     d("nama_ayah", "Nama ayah", { read: /dari\s+(?:suami[\s-]*ist?e?ri|ayah)\s*[:;]?\s*([^\n,]+?)\s+dan\s+/i }),
     d("nama_ibu", "Nama ibu", { read: /dari\s+(?:suami[\s-]*ist?e?ri|ayah)\s*[:;]?\s*[^\n,]+?\s+dan\s+(?:ibu|ist?e?ri)?\s*[:;]?\s*([^\n,.]+)/i }),
     as(core.issuedBy, "Diterbitkan oleh"),
-    as(core.place, "Diterbitkan di"),
-    as(core.issued, "Tanggal terbit"),
+    // "Kutipan ini dikeluarkan di SEMARANG / pada tanggal 20-08-2015".
+    as(core.place, "Diterbitkan di", /dikeluarkan\s+di\s+([^\n,]+)/i),
+    as(core.issued, "Tanggal terbit", new RegExp(`dikeluarkan\\s+di[\\s\\S]{0,60}?tanggal\\s*[:;=]?\\s*${DATE}`, "i")),
   ],
   "Akta nikah": [
     number("Nomor akta"),
@@ -216,7 +229,8 @@ export const KIND_FIELDS: Record<string, FieldDef[]> = {
     id.pekerjaan,
     berlaku(),
     as(core.place, "Diterbitkan di (Polres)", line("Diterbitkan\\s*Oleh")),
-    as(core.issued, "Tanggal terbit"),
+    // The last line, a place and the date it was signed: "JAKARTA, 24-06-2024".
+    as(core.issued, "Tanggal terbit", new RegExp(`^\\s*[A-Z][A-Z .]+,\\s*${DATE}\\s*$`, "m")),
   ],
   NPWP: NPWP_FIELDS("Nama"),
   "Kartu Identitas Anak (KIA)": [NIK, id.nama, id.tempatLahir, id.tanggalLahir, id.jenisKelamin, berlaku("Berlaku hingga")],
@@ -432,13 +446,16 @@ export function nikFacts(nik: string, today = new Date()): { birthDate: string; 
 /**
  * Every field of this kind the text shows, as unconfirmed proposals.
  *
- * Mediocre by nature (a photographed card, read by Tesseract), so nothing is
+ * Mediocre by nature (a photographed card, read by a machine), so nothing is
  * claimed as checked except what can be: a NIK whose encoded birth date and sex
  * agree with what was read beside it. When they disagree, both are offered with
  * a note saying one of them is misread.
  */
-export function readKind(title: string | null | undefined, text: string, today = new Date()): KindProposal[] {
+export function readKind(title: string | null | undefined, raw: string, today = new Date()): KindProposal[] {
   const fields = fieldsFor(title);
+  // A full-width colon (：) and its kin, as a page reader sometimes returns them.
+  const text = raw.normalize("NFKC");
+  const kind = (title ?? "").trim().toLowerCase();
   const out = new Map<string, KindProposal>();
 
   for (const field of fields) {
@@ -474,7 +491,7 @@ export function readKind(title: string | null | undefined, text: string, today =
 
   // A passport's page prints three dates in columns that a read cannot pair
   // with their labels. Their order can: born first, issued, then expiring.
-  if ((title ?? "").trim().toLowerCase() === "passport") {
+  if (kind === "passport") {
     const dates = [...new Set([...text.matchAll(NAMED_DATE)].map((m) => indonesianDate(m[0])).filter((v): v is string => Boolean(v)))].sort();
     if (dates.length >= 3) {
       const note = "Placed by order on the page: the earliest date as the birth, the latest as the expiry. Check them.";
@@ -482,6 +499,17 @@ export function readKind(title: string | null | undefined, text: string, today =
       put("detail.tanggal_lahir", dates[0]);
       put("issued_on", dates[dates.length - 2]);
       put("expires_on", dates[dates.length - 1]);
+    }
+  }
+
+  // A KTP is issued by the regency or city printed at its top, and prints that
+  // name again beside the issue date, where a read joins it to the job.
+  const city = kind === "ktp" ? out.get("detail.kabupaten_kota")?.value.replace(/^(?:KOTA|KABUPATEN)\s+/i, "") : undefined;
+  if (city) {
+    const job = out.get("detail.pekerjaan");
+    if (job && job.value.toUpperCase().endsWith(` ${city.toUpperCase()}`)) job.value = job.value.slice(0, -city.length - 1).trim();
+    if (!out.has("place_of_issue")) {
+      out.set("place_of_issue", { field: "place_of_issue", value: city, source: "page-text", verified: false, note: "The city at the top of the card." });
     }
   }
 
